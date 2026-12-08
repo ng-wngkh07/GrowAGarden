@@ -1,0 +1,16 @@
+/node_modules/
+/.next/
+/out/
+/dist-desktop/
+/ocr-data/
+/data/
+/.evidence-staging/
+/evidence/
+/tools/evidence-ocr/evidence-ocr
+.DS_Store
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+next-env.d.ts
