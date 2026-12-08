@@ -12,8 +12,8 @@
     "build:standalone": "npm run build && node scripts/prepare-standalone.mjs",
     "desktop:dev": "electron .",
     "dist:dir": "npm run build:standalone && electron-builder --dir",
-    "dist:mac": "npm run build:standalone && electron-builder --mac",
-    "dist:win": "npm run build:standalone && electron-builder --win",
+    "dist:mac": "npm run build:standalone && electron-builder --mac --publish never",
+    "dist:win": "npm run build:standalone && electron-builder --win --publish never",
     "start": "next start",
     "test": "vitest run"
   },
