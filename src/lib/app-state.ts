@@ -47,30 +47,32 @@ export function buildAppState(): AppState {
     .prepare("SELECT * FROM gacha_history ORDER BY created_at DESC LIMIT 30")
     .all() as unknown as GachaHistoryRow[];
 
-  const evidenceRows = db
-    .prepare(
-      `SELECT id, session_id, session_subject_id, plant_id, normalized_subject, topic,
-              original_name, stored_name, relative_path, mime_type, file_size,
-              validation_method, char_count, created_at
-       FROM evidence_files
-       ORDER BY created_at DESC`
-    )
-    .all() as unknown as Array<{
-      id: string;
-      session_id: string;
-      session_subject_id: string;
-      plant_id: string | null;
-      normalized_subject: string;
-      topic: string;
-      original_name: string;
-      stored_name: string;
-      relative_path: string;
-      mime_type: string;
-      file_size: number;
-      validation_method: string;
-      char_count: number;
-      created_at: string;
-    }>;
+  const evidenceRows = (
+    db
+      .prepare(
+        `SELECT id, session_id, session_subject_id, plant_id, normalized_subject, topic,
+                original_name, stored_name, relative_path, mime_type, file_size,
+                validation_method, char_count, created_at
+         FROM evidence_files
+         ORDER BY created_at DESC`
+      )
+      .all() as unknown as Array<{
+        id: string;
+        session_id: string;
+        session_subject_id: string;
+        plant_id: string | null;
+        normalized_subject: string;
+        topic: string;
+        original_name: string;
+        stored_name: string;
+        relative_path: string;
+        mime_type: string;
+        file_size: number;
+        validation_method: string;
+        char_count: number;
+        created_at: string;
+      }>
+  ).map((row) => ({ ...row }));
 
   const evidenceByPlant = new Map<string, typeof evidenceRows>();
   const evidenceBySession = new Map<string, typeof evidenceRows>();

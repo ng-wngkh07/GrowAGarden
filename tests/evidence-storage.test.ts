@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import { resolveDbPath, resolveEvidenceRoot, resolveStagingRoot } from "@/lib/app-paths";
+import { buildAppState } from "@/lib/app-state";
 import { getDb } from "@/lib/db";
 import {
   formatVietnamDate,
@@ -84,5 +85,44 @@ describe("evidence-storage", () => {
     };
     expect(rowB.total_xp).toBe(0);
     dbB.close();
+  });
+
+  it("serializes all SQLite rows in buildAppState as plain objects (no null-prototype objects for Next.js RSC)", () => {
+    delete process.env.CLOUD_GARDEN_EVIDENCE_DIR;
+    process.env.CLOUD_GARDEN_DATA_DIR = path.join(tmpRoot, "rsc-plain");
+    const db = getDb();
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO sessions (id, status, started_at, ended_at, paused_ms, effective_minutes, base_xp, subject_bonus_xp, streak_bonus_xp, golden_chance, golden_triggered, total_xp, created_at)
+       VALUES ('s1', 'completed', ?, ?, 0, 30, 30, 10, 0, 0, 0, 40, ?)`
+    ).run(now, now, now);
+    db.prepare(
+      `INSERT INTO session_subjects (id, session_id, raw_subject, normalized_subject, topic, created_at)
+       VALUES ('ss1', 's1', 'Math', 'math', 'integrals', ?)`
+    ).run(now);
+    db.prepare(
+      `INSERT INTO evidence_files (id, session_id, session_subject_id, plant_id, normalized_subject, topic, original_name, stored_name, relative_path, mime_type, file_size, validation_method, char_count, created_at)
+       VALUES ('ev1', 's1', 'ss1', NULL, 'math', 'integrals', 'note.txt', 'note.txt', 'math/note.txt', 'text/plain', 120, 'fast-path-text', 120, ?)`
+    ).run(now);
+
+    const state = buildAppState();
+    expect(state.evidenceFiles).toHaveLength(1);
+
+    const assertPlainTree = (value: unknown, trail: string) => {
+      if (value === null || typeof value !== "object") return;
+      if (Array.isArray(value)) {
+        value.forEach((v, i) => assertPlainTree(v, `${trail}[${i}]`));
+        return;
+      }
+      expect(
+        Object.getPrototypeOf(value),
+        `Non-plain object prototype at ${trail}`
+      ).toBe(Object.prototype);
+      for (const [k, v] of Object.entries(value)) {
+        assertPlainTree(v, `${trail}.${k}`);
+      }
+    };
+    assertPlainTree(state, "AppState");
+    db.close();
   });
 });
