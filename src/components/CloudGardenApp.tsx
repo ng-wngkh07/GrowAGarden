@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import type { UpdateCheckResult } from "@/lib/app-updater";
-import type { CharizardBranch } from "@/lib/catalog";
+import { getEffectiveFlightProfile, type CharizardBranch } from "@/lib/catalog";
 import type { GardenMode } from "@/lib/plants";
 import type { WeatherState } from "@/lib/xp-engine";
 import { getTimeOfDayFromHour, type TimeOfDay } from "@/lib/scene3d/timeOfDay";
@@ -297,6 +297,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
 
   const treeCount = state.maturePlants.filter((p) => p.species.kind === "tree").length;
   const flowerCount = state.maturePlants.filter((p) => p.species.kind === "flower").length;
+  const inGardenCompanions = state.collection.filter((c) => c.category !== "biome");
   const isStudying = Boolean(state.activeSession && state.activeSession.status === "active");
 
   return (
@@ -417,6 +418,40 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
                     />
                   </div>
                 </div>
+
+                {inGardenCompanions.length > 1 && (
+                  <div className="space-y-1 border-t border-black/10 pt-1.5">
+                    <div className="game-hud-muted flex items-center justify-between text-[10px] font-bold uppercase">
+                      <span>Trong vườn ({inGardenCompanions.length} mô hình)</span>
+                      <span>Nhấn để tiêu điểm</span>
+                    </div>
+                    <div className="flex max-w-[330px] flex-wrap gap-1">
+                      {inGardenCompanions.map((comp) => {
+                        const isFocused = comp.itemId === activeCompanion?.itemId;
+                        const isFlying = Boolean(
+                          comp.category === "character" &&
+                            getEffectiveFlightProfile(comp.item, comp.level, comp.evolutionBranch)
+                        );
+                        return (
+                          <button
+                            key={comp.itemId}
+                            type="button"
+                            onClick={() => handleSelectCompanionFromGarden(comp.itemId)}
+                            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
+                              isFocused
+                                ? "bg-[#1E7A4C] text-white shadow-xs"
+                                : "game-hud-pill hover:opacity-90"
+                            }`}
+                          >
+                            <span>{comp.item.name}</span>
+                            <span className="opacity-80">Lv.{comp.level}</span>
+                            {isFlying && <span title="Đang bay trên trời">✈</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </>
             ) : (
               <div className="space-y-2">

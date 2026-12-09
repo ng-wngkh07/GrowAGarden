@@ -35,6 +35,8 @@ import {
 import { detectHardwareGpuProfile } from "@/lib/scene3d/gpuProfile";
 import {
   computeGroundCompanionSlots,
+  createCompanionPedestal,
+  createFloatingNameplate,
   createGroundShadowBlob,
   createSkyFlightCurve,
   sampleFlightPose,
@@ -67,6 +69,8 @@ interface ActiveCharEntry {
   itemId: string;
   isHero: boolean;
   rig: AnimeCharacterRig;
+  nameplate?: THREE.Sprite | null;
+  nameplateHeight?: number;
   flight?: {
     profile: FlightProfile;
     curve: THREE.CatmullRomCurve3;
@@ -186,8 +190,8 @@ export function GardenScene3D({
       };
     } else if (visibleCompanions.length > 1) {
       cameraTargetGoals.current = {
-        camPos: new THREE.Vector3(0.6, 3.9, 10.6),
-        targetPos: new THREE.Vector3(0, 1.65, -0.2),
+        camPos: new THREE.Vector3(0.2, 3.9, 11.2),
+        targetPos: new THREE.Vector3(0, 1.45, -0.2),
         dirty: true,
       };
     } else if (heroFlightProfile) {
@@ -255,6 +259,7 @@ export function GardenScene3D({
   const envHandleRef = useRef<GardenEnvironmentHandle | null>(null);
   const rigsRef = useRef<RealisticPlantRig[]>([]);
   const charEntriesRef = useRef<ActiveCharEntry[]>([]);
+  const auxObjectsRef = useRef<THREE.Object3D[]>([]);
   const heroCharRigRef = useRef<AnimeCharacterRig | null>(null);
   const finisherRef = useRef<FinisherCutsceneHandle | null>(null);
 
@@ -339,6 +344,7 @@ export function GardenScene3D({
     const getInteractiveRoots = () => [
       ...rigsRef.current.map((r) => r.root),
       ...charEntriesRef.current.map((c) => c.rig.root),
+      ...auxObjectsRef.current,
     ];
 
     const findInteractiveMeta = (
@@ -470,6 +476,7 @@ export function GardenScene3D({
               entry.rig.root.position.set(0, 0.15, 0);
               entry.rig.root.rotation.set(0, 0, 0);
               entry.flight.shadowBlob.visible = false;
+              if (entry.nameplate) entry.nameplate.visible = false;
             } else {
               const u = ((t * entry.flight.profile.speed) / (Math.PI * 2) + entry.flight.phase) % 1;
               const pose = sampleFlightPose(entry.flight.curve, u, entry.flight.profile.bankFactor);
@@ -485,6 +492,14 @@ export function GardenScene3D({
               entry.flight.shadowBlob.scale.setScalar(blobScale);
               const mat = entry.flight.shadowBlob.material as THREE.MeshBasicMaterial;
               mat.opacity = Math.max(0.18, 0.72 - alt * 0.06);
+              if (entry.nameplate) {
+                entry.nameplate.visible = true;
+                entry.nameplate.position.set(
+                  pose.position.x,
+                  pose.position.y + (entry.nameplateHeight ?? 2.55),
+                  pose.position.z
+                );
+              }
             }
           }
         }
@@ -529,6 +544,20 @@ export function GardenScene3D({
         rig.dispose();
       }
       rigsRef.current = [];
+      for (const aux of auxObjectsRef.current) {
+        scene.remove(aux);
+        aux.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+            else obj.material?.dispose();
+          } else if (obj instanceof THREE.Sprite) {
+            obj.material.map?.dispose();
+            obj.material.dispose();
+          }
+        });
+      }
+      auxObjectsRef.current = [];
       envHandle.dispose();
       envHandleRef.current = null;
       composer?.dispose();
@@ -573,8 +602,30 @@ export function GardenScene3D({
     }
     rigsRef.current = [];
 
+    for (const oldAux of auxObjectsRef.current) {
+      scene.remove(oldAux);
+      oldAux.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        } else if (obj instanceof THREE.Sprite) {
+          obj.material.map?.dispose();
+          obj.material.dispose();
+        }
+      });
+    }
+    auxObjectsRef.current = [];
+
     const nextRigs: RealisticPlantRig[] = [];
     const nextCharEntries: ActiveCharEntry[] = [];
+    const nextAuxObjects: THREE.Object3D[] = [];
+
+    const computePlantLabelHeight = (level: number, isFlower: boolean) => {
+      const mult = [0.22, 0.42, 0.64, 0.84, 1.0][Math.max(0, Math.min(4, level - 1))];
+      const maxH = isFlower ? 2.5 : 4.6;
+      return Math.min(3.85, Math.max(1.75, maxH * mult + 0.35));
+    };
 
     const heroItemId = activeCompanion?.itemId ?? null;
     const groundedOthers: SerializedCollectionItem[] = [];
@@ -615,6 +666,16 @@ export function GardenScene3D({
         scene.add(charRig.root);
         heroCharRigRef.current = charRig;
         nextCharEntries.push({ itemId: activeCompanion.itemId, isHero: true, rig: charRig });
+        if (!forceSilhouette) {
+          const badge = `Lv.${activeCompanion.level}/5 · ${activeCompanion.xp} XP`;
+          const plate = createFloatingNameplate(activeCompanion.item.name, badge, { isHero: true });
+          if (plate) {
+            plate.position.set(0, 2.75, 0);
+            plate.userData.companionItemId = activeCompanion.itemId;
+            scene.add(plate);
+            nextAuxObjects.push(plate);
+          }
+        }
       } else if (activeCompanion.item.plantSpecies) {
         const heroRig = createPlantRig(activeCompanion.item.plantSpecies, activeCompanion.level, {
           showGoldenFruits:
@@ -628,6 +689,20 @@ export function GardenScene3D({
         heroRig.root.userData.companionItemId = activeCompanion.itemId;
         scene.add(heroRig.root);
         nextRigs.push(heroRig);
+        if (!forceSilhouette) {
+          const badge = `Lv.${activeCompanion.level}/5 · ${activeCompanion.xp} XP`;
+          const plate = createFloatingNameplate(activeCompanion.item.name, badge, { isHero: true });
+          if (plate) {
+            plate.position.set(
+              0,
+              computePlantLabelHeight(activeCompanion.level, activeCompanion.category === "flower"),
+              0
+            );
+            plate.userData.companionItemId = activeCompanion.itemId;
+            scene.add(plate);
+            nextAuxObjects.push(plate);
+          }
+        }
       }
     } else if (!activeCompanion && activePlant) {
       const heroRig = createPlantRig(activePlant.species, activePlant.level, {
@@ -642,10 +717,18 @@ export function GardenScene3D({
       nextRigs.push(heroRig);
     }
 
-    // 2. Place remaining grounded unlocked companions (anime heroes, trees, flowers)
+    // 2. Place remaining grounded unlocked companions (anime heroes, trees, flowers) with cultivated stone beds & 3D nameplates
     for (const comp of groundedOthers) {
-      const slot = groundSlots[nextSlotIdx++] ?? { x: 4.2, z: 0, yaw: 0 };
+      const slot = groundSlots[nextSlotIdx++] ?? { x: -3.4, z: -0.4, yaw: 0 };
       const y = getTerrainHeight(slot.x, slot.z);
+
+      if (!forceSilhouette && comp.category !== "biome") {
+        const pedestal = createCompanionPedestal(comp.category, false);
+        pedestal.position.set(slot.x, y, slot.z);
+        pedestal.userData.companionItemId = comp.itemId;
+        scene.add(pedestal);
+        nextAuxObjects.push(pedestal);
+      }
 
       if (comp.category === "character") {
         const charRig = createAnimeCharacterRig(comp.itemId, comp.level, {
@@ -658,11 +741,21 @@ export function GardenScene3D({
         charRig.root.userData.companionItemId = comp.itemId;
         scene.add(charRig.root);
         nextCharEntries.push({ itemId: comp.itemId, isHero: false, rig: charRig });
+        if (!forceSilhouette) {
+          const badge = `Lv.${comp.level}/5 · ${comp.xp} XP`;
+          const plate = createFloatingNameplate(comp.item.name, badge, { isHero: false });
+          if (plate) {
+            plate.position.set(slot.x, y + 2.75, slot.z);
+            plate.userData.companionItemId = comp.itemId;
+            scene.add(plate);
+            nextAuxObjects.push(plate);
+          }
+        }
       } else if (comp.item.plantSpecies) {
         const pRig = createPlantRig(comp.item.plantSpecies, comp.level, {
           showGoldenFruits: false,
-          targetMaxHeight: comp.category === "flower" ? 2.4 : 4.2,
-          useLod: true,
+          targetMaxHeight: comp.category === "flower" ? 2.5 : 4.5,
+          useLod: false,
           phaseOffset: nextSlotIdx * 0.7,
           silhouette: Boolean(forceSilhouette),
         });
@@ -671,10 +764,24 @@ export function GardenScene3D({
         pRig.root.userData.companionItemId = comp.itemId;
         scene.add(pRig.root);
         nextRigs.push(pRig);
+        if (!forceSilhouette) {
+          const badge = `Lv.${comp.level}/5 · ${comp.xp} XP`;
+          const plate = createFloatingNameplate(comp.item.name, badge, { isHero: false });
+          if (plate) {
+            plate.position.set(
+              slot.x,
+              y + computePlantLabelHeight(comp.level, comp.category === "flower"),
+              slot.z
+            );
+            plate.userData.companionItemId = comp.itemId;
+            scene.add(plate);
+            nextAuxObjects.push(plate);
+          }
+        }
       }
     }
 
-    // 3. Place ALL flying companions along sky CatmullRomCurve3 flight loops + radial blob shadows
+    // 3. Place ALL flying companions along sky CatmullRomCurve3 flight loops + radial blob shadows + upright floating nameplate
     flyingCompanions.forEach((comp, flyIdx) => {
       const isHero = comp.itemId === heroItemId;
       const profile = getEffectiveFlightProfile(comp.item, comp.level, comp.evolutionBranch);
@@ -699,6 +806,25 @@ export function GardenScene3D({
       shadowBlob.position.set(initialPose.position.x, shadowGroundY + 0.04, initialPose.position.z);
       scene.add(shadowBlob);
 
+      let flyPlate: THREE.Sprite | null = null;
+      const flyPlateHeight = 2.6;
+      if (!forceSilhouette) {
+        flyPlate = createFloatingNameplate(comp.item.name, `Lv.${comp.level}/5 · Đang bay`, {
+          isHero,
+          isFlying: true,
+        });
+        if (flyPlate) {
+          flyPlate.position.set(
+            initialPose.position.x,
+            initialPose.position.y + flyPlateHeight,
+            initialPose.position.z
+          );
+          flyPlate.userData.companionItemId = comp.itemId;
+          scene.add(flyPlate);
+          nextAuxObjects.push(flyPlate);
+        }
+      }
+
       if (isHero) {
         heroCharRigRef.current = charRig;
       }
@@ -707,6 +833,8 @@ export function GardenScene3D({
         itemId: comp.itemId,
         isHero,
         rig: charRig,
+        nameplate: flyPlate,
+        nameplateHeight: flyPlateHeight,
         flight: {
           profile,
           curve,
@@ -766,6 +894,7 @@ export function GardenScene3D({
 
     charEntriesRef.current = nextCharEntries;
     rigsRef.current = nextRigs;
+    auxObjectsRef.current = nextAuxObjects;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heroSignature, graphicsQuality]);
 

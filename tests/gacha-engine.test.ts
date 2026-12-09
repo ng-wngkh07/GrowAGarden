@@ -17,6 +17,10 @@ import {
 } from "@/lib/gacha-engine";
 import { PLANT_CATALOG } from "@/lib/plants";
 import { resolveCharacterGlb } from "@/lib/scene3d/animeCharacterFactory";
+import {
+  computeGroundCompanionSlots,
+  isReservedGardenLandmark,
+} from "@/lib/scene3d/worldLayout";
 
 describe("gacha-engine & anime catalog", () => {
   it("always guarantees starter tree on tutorial pull", () => {
@@ -227,5 +231,15 @@ describe("gacha-engine & anime catalog", () => {
     expect(splitRes.map((r) => r.itemId)).toEqual(["goku", "luffy"]);
     expect(splitRes[0].xpAdded).toBe(51); // active companion gets remainder +1
     expect(splitRes[1].xpAdded).toBe(55); // 50 * 1.10 = 55
+  });
+
+  it("places ground companions in unobstructed foreground clearing slots away from pond, bench, and lanterns", () => {
+    const slots = computeGroundCompanionSlots(6);
+    expect(slots).toHaveLength(6);
+    expect(slots[0].x).toBeGreaterThan(2.5);
+    expect(slots[1].x).toBeLessThan(-2.5);
+    for (const s of slots) {
+      expect(isReservedGardenLandmark(s.x, s.z)).toBe(false);
+    }
   });
 });
