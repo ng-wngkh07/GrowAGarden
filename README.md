@@ -18,8 +18,14 @@
 
 ### Download & Run
 
-- **End users**: Download the latest macOS (`.dmg` / `.zip`) or Windows (`.exe`) installer from [GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest).
-  - *macOS first launch*: After dragging `Cloud Garden.app` to **Applications**, because this open-source build uses free ad-hoc signing (not Apple Notarized), clear the browser quarantine attribute once (`xattr -cr "/Applications/Cloud Garden.app"`) or click **Open Anyway** in *System Settings → Privacy & Security*.
+- **Direct Downloads (Latest Release `v2.1.1`)** — [All Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest):
+  - **macOS (Apple Silicon)** — [Download `.dmg` Installer](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden-2.1.1-arm64.dmg) · [Download `.zip` Archive](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden-2.1.1-arm64-mac.zip)
+  - **Windows (x64)** — [Download `.exe` Installer (Setup)](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden.Setup.2.1.1.exe) · [Download Portable `.exe`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden.2.1.1.exe)
+- **macOS First Launch (macOS 15+ / 26+ Gatekeeper — one-time setup)**:
+  Because this open-source build uses free ad-hoc signing (not paid Apple Notarization):
+  1. Drag **Cloud Garden.app** into **Applications** and eject the `.dmg` disk image.
+  2. Double-click **Cloud Garden** in **Applications**, then click **Done** on the Gatekeeper dialog.
+  3. Open **System Settings → Privacy & Security → Security** → click **Open Anyway** and confirm with Touch ID / password (required once only).
 - **Developers**:
   ```bash
   npm install
@@ -44,8 +50,14 @@
 
 ### Tải về & Phát triển
 
-- **Người dùng**: Tải bộ cài đặt mới nhất cho macOS (`.dmg` / `.zip`) hoặc Windows (`.exe`) tại [GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest).
-  - *Lưu ý lần đầu mở trên macOS*: Sau khi kéo `Cloud Garden.app` vào **Applications**, do bản build mã nguồn mở dùng chữ ký ad-hoc miễn phí (chưa qua Apple Notarization), hãy chạy 1 lần trong Terminal: `xattr -cr "/Applications/Cloud Garden.app"` (hoặc chọn **Open Anyway** trong *System Settings → Privacy & Security*).
+- **Link tải trực tiếp (`v2.1.1`)** — [Trang GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest):
+  - **macOS (Apple Silicon)** — [Tải bộ cài `.dmg`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden-2.1.1-arm64.dmg) · [Tải bản `.zip`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden-2.1.1-arm64-mac.zip)
+  - **Windows (x64)** — [Tải bộ cài `.exe` (Setup)](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden.Setup.2.1.1.exe) · [Tải bản chạy ngay `.exe`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.1.1/Cloud.Garden.2.1.1.exe)
+- **Hướng dẫn mở lần đầu trên macOS (macOS 15+ / 26+ — chỉ làm 1 lần duy nhất)**:
+  Do bản mã nguồn mở miễn phí dùng chữ ký ad-hoc (chưa qua Apple Notarization trả phí):
+  1. Kéo **Cloud Garden.app** vào thư mục **Applications** và nhấn **Eject** ổ đĩa `.dmg`.
+  2. Mở **Cloud Garden** trong **Applications**, sau đó nhấn **Done** khi hiện cảnh báo bảo mật.
+  3. Mở **System Settings (Cài đặt hệ thống) → Privacy & Security (Quyền riêng tư & Bảo mật)** → cuộn xuống mục **Security**, nhấn **Open Anyway (Vẫn mở)** rồi xác nhận bằng Touch ID / mật khẩu.
 - **Lập trình viên**:
   ```bash
   npm install

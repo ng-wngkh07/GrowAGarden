@@ -94,13 +94,19 @@ jobs:
             - **Downloads**:
               - **macOS (Apple Silicon)**: `.dmg` installer or `.zip` archive
               - **Windows (x64)**: `.exe` NSIS installer
-            - **macOS first launch**: Drag `Cloud Garden.app` to **Applications**, then run once: `xattr -cr "/Applications/Cloud Garden.app"` (this open-source build uses ad-hoc code signing, not paid Apple Notarization) or allow via *System Settings → Privacy & Security → Open Anyway*.
+            - **macOS First Launch (macOS 15+ / 26+ — one-time setup)**:
+              1. Drag **Cloud Garden.app** to **Applications** and eject the `.dmg`.
+              2. Double-click **Cloud Garden** in **Applications**, then click **Done**.
+              3. Open **System Settings → Privacy & Security → Security** → click **Open Anyway** and confirm with Touch ID / password (this open-source build uses ad-hoc code signing, not paid Apple Notarization).
             - **Highlights**: GPU-adaptive 3D garden & dynamic weather (3D Sun/Moon, storm clouds, 3D lightning), Gacha Orbs & 5-hour study milestone rewards, **10 full-3D 5-stage Anime companions** + **3D zoom finisher cutscenes**, **22 trees/flowers & 5 biomes**, interactive **3D Showcase (`/showcase`)**, local-first per-machine isolated storage, and zero-leak AI Gateway + offline OCR fallback (`npm run security:audit` + `gitleaks` verified).
 
             ### Tiếng Việt
             - **Bộ cài đặt tải về**:
               - **macOS (Apple Silicon)**: File cài `.dmg` hoặc bản nén `.zip`
               - **Windows (x64)**: File cài `.exe`
-            - **Lưu ý lần đầu mở trên macOS**: Kéo `Cloud Garden.app` vào **Applications**, sau đó chạy 1 lần trong Terminal: `xattr -cr "/Applications/Cloud Garden.app"` (do bản build miễn phí dùng chữ ký ad-hoc, chưa qua Apple Notarization) hoặc bấm **Open Anyway** trong *System Settings → Privacy & Security*.
+            - **Hướng dẫn mở lần đầu trên macOS (macOS 15+ / 26+ — chỉ làm 1 lần)**:
+              1. Kéo **Cloud Garden.app** vào **Applications** và **Eject** ổ `.dmg`.
+              2. Mở **Cloud Garden** trong **Applications**, bấm **Done** ở hộp thoại cảnh báo.
+              3. Vào **System Settings → Privacy & Security → Security** → bấm **Open Anyway (Vẫn mở)** và xác nhận Touch ID / mật khẩu (do bản miễn phí dùng chữ ký ad-hoc, chưa qua Apple Notarization).
             - **Điểm mới**: Đồ họa 3D thích ứng GPU & thời tiết 3D (Mặt Trời/Mặt Trăng, mây mưa, sấm sét 3D), cơ chế Gacha Quả Cầu & thưởng mỗi 5 giờ học, **10 nhân vật Anime 3D 5 cấp + tuyệt chiêu zoom 3D**, **22 loài cây/hoa & 5 cảnh quan**, **Phòng Mô Phỏng 3D (`/showcase`)**, dữ liệu lưu độc lập từng máy và bảo mật API key zero-leak.
           files: artifacts/*
