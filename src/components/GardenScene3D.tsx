@@ -43,6 +43,7 @@ interface GardenScene3DProps {
   maturePlants: MaturePlant[];
   isStudying: boolean;
   goldenChancePct: number;
+  forceSilhouette?: boolean;
   finisherSignal: { key: number; event: FinisherEvent } | null;
   onFinisherFinished: () => void;
   onSelectMaturePlant: (plant: MaturePlant) => void;
@@ -67,6 +68,7 @@ export function GardenScene3D({
   maturePlants,
   isStudying,
   goldenChancePct,
+  forceSilhouette = false,
   finisherSignal,
   onFinisherFinished,
   onSelectMaturePlant,
@@ -150,8 +152,8 @@ export function GardenScene3D({
     const matureSig = maturePlants
       .map((p) => `${p.id}:${p.speciesId}:${p.goldenCount > 0 ? 1 : 0}`)
       .join("|");
-    return `${compSig}__${activeSig}__${matureSig}`;
-  }, [activeCompanion, activePlant, maturePlants, goldenChancePct]);
+    return `${compSig}__${activeSig}__${matureSig}__sil:${forceSilhouette ? 1 : 0}`;
+  }, [activeCompanion, activePlant, maturePlants, goldenChancePct, forceSilhouette]);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const envHandleRef = useRef<GardenEnvironmentHandle | null>(null);
@@ -414,6 +416,7 @@ export function GardenScene3D({
     if (activeCompanion && activeCompanion.category === "character") {
       const charRig = createAnimeCharacterRig(activeCompanion.itemId, activeCompanion.level, {
         evolutionBranch: activeCompanion.evolutionBranch,
+        silhouette: Boolean(forceSilhouette),
       });
       charRig.root.position.set(0, 0, 0);
       scene.add(charRig.root);
@@ -424,6 +427,7 @@ export function GardenScene3D({
         targetMaxHeight: 4.8,
         useLod: false,
         phaseOffset: 0.2,
+        silhouette: Boolean(forceSilhouette),
       });
       heroRig.root.position.set(0, 0, 0);
       scene.add(heroRig.root);
@@ -434,6 +438,7 @@ export function GardenScene3D({
         targetMaxHeight: 4.8,
         useLod: false,
         phaseOffset: 0.2,
+        silhouette: Boolean(forceSilhouette),
       });
       heroRig.root.position.set(0, 0, 0);
       scene.add(heroRig.root);

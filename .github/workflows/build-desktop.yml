@@ -85,4 +85,20 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: "Cloud Garden ${{ github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            ## Cloud Garden ${{ github.ref_name }} (macOS & Windows)
+
+            ### English
+            - **Downloads**:
+              - **macOS (Apple Silicon)**: `.dmg` installer or `.zip` archive
+              - **Windows (x64)**: `.exe` NSIS installer
+            - **Highlights**: GPU-adaptive 3D garden & dynamic weather (3D Sun/Moon, storm clouds, 3D lightning), Gacha Orbs & 5-hour study milestone rewards, **10 full-3D 5-stage Anime companions** + **3D zoom finisher cutscenes**, **22 trees/flowers & 5 biomes**, interactive **3D Showcase (`/showcase`)**, local-first per-machine isolated storage, and zero-leak AI Gateway + offline OCR fallback (`npm run security:audit` + `gitleaks` verified).
+
+            ### Tiếng Việt
+            - **Bộ cài đặt tải về**:
+              - **macOS (Apple Silicon)**: File cài `.dmg` hoặc bản nén `.zip`
+              - **Windows (x64)**: File cài `.exe`
+            - **Điểm mới**: Đồ họa 3D thích ứng GPU & thời tiết 3D (Mặt Trời/Mặt Trăng, mây mưa, sấm sét 3D), cơ chế Gacha Quả Cầu & thưởng mỗi 5 giờ học, **10 nhân vật Anime 3D 5 cấp + tuyệt chiêu zoom 3D**, **22 loài cây/hoa & 5 cảnh quan**, **Phòng Mô Phỏng 3D (`/showcase`)**, dữ liệu lưu độc lập từng máy và bảo mật API key zero-leak.
           files: artifacts/*

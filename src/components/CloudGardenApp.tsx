@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Orbit,
   Grid,
+  Box,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import type { CharizardBranch } from "@/lib/catalog";
@@ -39,6 +40,7 @@ import { MaturePlantJournalDialog } from "./MaturePlantJournalDialog";
 import { OnboardingTutorial } from "./OnboardingTutorial";
 import { GachaDialog } from "./GachaDialog";
 import { CollectionDialog } from "./CollectionDialog";
+import { Showcase3DStudio } from "./Showcase3DStudio";
 import { BrandLogo } from "./BrandLogo";
 
 const GardenScene3D = dynamic(
@@ -110,6 +112,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [gachaOpen, setGachaOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [tutorialReplayOpen, setTutorialReplayOpen] = useState(false);
   const [rulesCardOpen, setRulesCardOpen] = useState(false);
   const [forestListOpen, setForestListOpen] = useState(false);
@@ -412,6 +415,15 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
               <span>
                 Bộ sưu tập ({state.collection.length}/{state.fullCatalog.length})
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowcaseOpen(true)}
+              className="game-btn-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold sm:text-sm"
+            >
+              <Box className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
+              <span>Mô phỏng 3D</span>
             </button>
 
             <button
@@ -783,6 +795,15 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         onSaved={refreshState}
         onReplayTutorial={() => setTutorialReplayOpen(true)}
       />
+
+      {showcaseOpen && (
+        <div className="fixed inset-0 z-50">
+          <Showcase3DStudio
+            onClose={() => setShowcaseOpen(false)}
+            initialGraphicsQuality={state.profile.graphicsQuality}
+          />
+        </div>
+      )}
     </div>
   );
 }

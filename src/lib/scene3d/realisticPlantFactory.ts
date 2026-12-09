@@ -131,6 +131,24 @@ function attachGoldenOrbs(
   }
 }
 
+function applySilhouetteToGroup(group: THREE.Object3D) {
+  const silhouetteMat = new THREE.MeshStandardMaterial({
+    color: "#0B0E14",
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      if (Array.isArray(obj.material)) {
+        obj.material.forEach((m) => m.dispose());
+      } else if (obj.material) {
+        obj.material.dispose();
+      }
+      obj.material = silhouetteMat;
+    }
+  });
+}
+
 export function createRealisticTree(
   species: PlantSpecies,
   level: number,
@@ -140,6 +158,7 @@ export function createRealisticTree(
     targetMaxHeight?: number;
     useLod?: boolean;
     phaseOffset?: number;
+    silhouette?: boolean;
   }
 ): RealisticPlantRig {
   const root = new THREE.Group();
@@ -212,9 +231,13 @@ export function createRealisticTree(
   const showGold =
     Boolean(options?.showGoldenFruits) ||
     (clampedLevel === 5 && species.rarity === "legendary");
-  if (showGold && clampedLevel >= 3) {
+  if (showGold && clampedLevel >= 3 && !options?.silhouette) {
     const finalBox = new THREE.Box3().setFromObject(tree);
     attachGoldenOrbs(swayPivot, finalBox, goldenOrbs);
+  }
+
+  if (options?.silhouette) {
+    applySilhouetteToGroup(root);
   }
 
   const phase = options?.phaseOffset ?? ((modelSource.seedOffset % 17) * 0.45);
@@ -446,6 +469,7 @@ export function createRealisticFlower(
     plantId?: string;
     showGoldenFruits?: boolean;
     phaseOffset?: number;
+    silhouette?: boolean;
   }
 ): RealisticPlantRig {
   const root = new THREE.Group();
@@ -479,9 +503,12 @@ export function createRealisticFlower(
     const showGold =
       Boolean(options?.showGoldenFruits) ||
       (clampedLevel === 5 && species.rarity === "legendary");
-    if (showGold && clampedLevel >= 3) {
+    if (showGold && clampedLevel >= 3 && !options?.silhouette) {
       const box = new THREE.Box3().setFromObject(swayPivot);
       attachGoldenOrbs(swayPivot, box, goldenOrbs);
+    }
+    if (options?.silhouette) {
+      applySilhouetteToGroup(root);
     }
   } else if (modelSource.engine === "gltf") {
     loadCachedGltfModel(modelSource.url)
@@ -519,9 +546,12 @@ export function createRealisticFlower(
         const showGold =
           Boolean(options?.showGoldenFruits) ||
           (clampedLevel === 5 && species.rarity === "legendary");
-        if (showGold && clampedLevel >= 3) {
+        if (showGold && clampedLevel >= 3 && !options?.silhouette) {
           const box = new THREE.Box3().setFromObject(swayPivot);
           attachGoldenOrbs(swayPivot, box, goldenOrbs);
+        }
+        if (options?.silhouette) {
+          applySilhouetteToGroup(root);
         }
       })
       .catch(() => {
@@ -573,6 +603,7 @@ export function createPlantRig(
     targetMaxHeight?: number;
     useLod?: boolean;
     phaseOffset?: number;
+    silhouette?: boolean;
   }
 ): RealisticPlantRig {
   if (species.modelSource.engine === "ez-tree") {
