@@ -19,6 +19,7 @@
 ### Download & Run
 
 - **End users**: Download the latest macOS (`.dmg` / `.zip`) or Windows (`.exe`) installer from [GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest).
+  - *macOS first launch*: After dragging `Cloud Garden.app` to **Applications**, because this open-source build uses free ad-hoc signing (not Apple Notarized), clear the browser quarantine attribute once (`xattr -cr "/Applications/Cloud Garden.app"`) or click **Open Anyway** in *System Settings → Privacy & Security*.
 - **Developers**:
   ```bash
   npm install
@@ -44,6 +45,7 @@
 ### Tải về & Phát triển
 
 - **Người dùng**: Tải bộ cài đặt mới nhất cho macOS (`.dmg` / `.zip`) hoặc Windows (`.exe`) tại [GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest).
+  - *Lưu ý lần đầu mở trên macOS*: Sau khi kéo `Cloud Garden.app` vào **Applications**, do bản build mã nguồn mở dùng chữ ký ad-hoc miễn phí (chưa qua Apple Notarization), hãy chạy 1 lần trong Terminal: `xattr -cr "/Applications/Cloud Garden.app"` (hoặc chọn **Open Anyway** trong *System Settings → Privacy & Security*).
 - **Lập trình viên**:
   ```bash
   npm install

@@ -3,6 +3,7 @@ productName: Cloud Garden
 directories:
   output: dist-desktop
   buildResources: build
+afterPack: scripts/after-pack.cjs
 files:
   - electron/**/*
   - package.json
