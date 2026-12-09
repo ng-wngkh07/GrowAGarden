@@ -1,5 +1,7 @@
+import type { CatalogCategory, CatalogItem, CharizardBranch, GachaRarity } from "@/lib/catalog";
 import type { GardenMode, PlantSpecies } from "@/lib/plants";
 import type { SessionRewardResult, WeatherState } from "@/lib/xp-engine";
+import type { GraphicsQuality } from "@/lib/db";
 
 export interface SerializedPlant {
   id: string;
@@ -18,6 +20,46 @@ export interface SerializedPlant {
   totalMinutes: number;
   goldenCount: number;
   species: PlantSpecies;
+}
+
+export interface SerializedCollectionItem {
+  id: string;
+  itemId: string;
+  category: CatalogCategory;
+  stars: number;
+  xp: number;
+  xpRequired: number;
+  level: number;
+  stageName: string;
+  currentThreshold: number;
+  nextThreshold: number;
+  progressPercent: number;
+  isMax: boolean;
+  evolutionBranch: CharizardBranch | null;
+  finisherCount: number;
+  unlockedAt: string;
+  lastLeveledAt: string | null;
+  item: CatalogItem;
+}
+
+export interface GachaHistoryItem {
+  id: string;
+  itemId: string;
+  category: CatalogCategory;
+  rarity: GachaRarity;
+  isDuplicate: boolean;
+  isTutorial: boolean;
+  createdAt: string;
+  itemName: string;
+}
+
+export interface FinisherEvent {
+  itemId: string;
+  category: CatalogCategory;
+  name: string;
+  finisherName: string;
+  evolutionBranch: CharizardBranch | null;
+  needsBranchChoice?: boolean;
 }
 
 export interface EvidenceFileItem {
@@ -83,43 +125,47 @@ export interface AppState {
     goldenPityMisses: number;
     pendingOverflowXp: number;
     pendingSeedChoices: PlantSpecies[];
-    hasGeminiApiKey: boolean;
-    maskedGeminiKey: string | null;
     totalXp: number;
     totalMinutes: number;
     goldenFruitsEarned: number;
+    gachaOrbs: number;
+    studyOrbMilestones: number;
+    minutesToNextOrb: number;
+    gachaPitySr: number;
+    gachaPitySsr: number;
+    tutorialCompleted: boolean;
+    activeBiomeId: string;
+    graphicsQuality: GraphicsQuality;
+    activeCompanionId: string | null;
   };
   activePlant: (SerializedPlant & { evidenceCount: number }) | null;
+  activeCompanion: SerializedCollectionItem | null;
   activeSession: ActiveSession | null;
   maturePlants: MaturePlant[];
   recentSessions: RecentSession[];
   subjects: SubjectSummary[];
   evidenceFiles: EvidenceFileItem[];
   catalog: PlantSpecies[];
+  collection: SerializedCollectionItem[];
+  fullCatalog: CatalogItem[];
+  gachaHistory: GachaHistoryItem[];
   storage: {
     evidenceDir: string;
     dbPath: string;
     ocrEngine: string;
+    aiGatewayStatus: "configured" | "offline-fallback";
     platform: string;
   };
-}
-
-export interface CloudGardenDesktopBridge {
-  isDesktop: boolean;
-  platform: string;
-  openEvidenceFolder: () => Promise<{ ok: boolean; error?: string }>;
-}
-
-declare global {
-  interface Window {
-    cloudGardenDesktop?: CloudGardenDesktopBridge;
-  }
 }
 
 export interface SessionCompleteResponse {
   ok: boolean;
   belowMinimumMinutes: boolean;
   rewards: SessionRewardResult;
+  orbsEarned: number;
+  orbsFromLevelMax: number;
+  orbsFromStudyHours: number;
+  finisherEvent: FinisherEvent | null;
   savedFiles: Array<{
     id: string;
     subject: string;
@@ -136,4 +182,16 @@ export interface SessionCompleteResponse {
     activePlant: SerializedPlant | null;
   };
   state: AppState;
+}
+
+export interface CloudGardenDesktopBridge {
+  isDesktop: boolean;
+  platform: string;
+  openEvidenceFolder: () => Promise<{ ok: boolean; error?: string }>;
+}
+
+declare global {
+  interface Window {
+    cloudGardenDesktop?: CloudGardenDesktopBridge;
+  }
 }

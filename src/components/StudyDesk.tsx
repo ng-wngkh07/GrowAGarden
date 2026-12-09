@@ -14,7 +14,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import type { AppState } from "@/lib/types";
-import { PlantArtwork } from "./PlantArtwork";
+import { Preview3DStage } from "./Preview3DStage";
 
 interface StudyDeskProps {
   state: AppState;
@@ -201,14 +201,13 @@ export function StudyDesk({
             </div>
 
             <div className="my-4 flex flex-col items-center justify-center rounded-2xl bg-[#F3F6F3] py-4">
-              <PlantArtwork
-                species={activePlant.species}
+              <Preview3DStage
+                itemId={activePlant.speciesId}
                 level={activePlant.level}
+                interactive
                 size={210}
-                animate={Boolean(activeSession && activeSession.status === "active")}
-                goldenAura={goldenChancePct > 0}
               />
-              <p className="mt-1 text-sm font-medium text-[#1E6B45]">{activePlant.stageName}</p>
+              <p className="mt-2 text-sm font-medium text-[#1E6B45]">{activePlant.stageName}</p>
             </div>
 
             <div className="space-y-3">

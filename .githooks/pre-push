@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -eu
+export PATH="/opt/homebrew/bin:$PATH"
+node scripts/security-audit.mjs
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --redact --no-banner
+fi

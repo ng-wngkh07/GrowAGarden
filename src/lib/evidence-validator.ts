@@ -9,6 +9,8 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { PDFParse } from "pdf-parse";
 import { createWorker, OEM } from "tesseract.js";
 import { resolveTessdataDir } from "./app-paths";
+import { getDefaultAiGatewayService } from "./ai-gateway";
+import { verifyFileMagicBytes } from "./security";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,12 +30,12 @@ export const ALLOWED_EXTENSIONS = new Set([
 export interface EvidenceValidationResult {
   valid: boolean;
   method:
+    | "ai-gateway"
     | "fast-path-text"
     | "fast-path-docx"
     | "pdf-text-layer"
     | "apple-vision"
     | "tesseract-ocr"
-    | "gemini-vision-fallback"
     | "rejected";
   charCount: number;
   confidence: number;
@@ -84,6 +86,21 @@ export function getActiveOcrEngineLabel(): string {
     : "Tesseract + PDF.js (offline)";
 }
 
+export function isAiGatewayConfigured(): boolean {
+  if (process.env.CLOUD_GARDEN_DISABLE_AI_GATEWAY === "1") {
+    return false;
+  }
+  return Boolean(
+    process.env.CLOUD_GARDEN_AI_GATEWAY_URL?.trim() ||
+      process.env.CLOUD_GARDEN_GEMINI_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim()
+  );
+}
+
+export function getAiGatewayStatus(): "configured" | "offline-fallback" {
+  return isAiGatewayConfigured() ? "configured" : "offline-fallback";
+}
+
 function getMimeTypeForExtension(ext: string): string {
   switch (ext) {
     case ".pdf":
@@ -108,6 +125,19 @@ function getMimeTypeForExtension(ext: string): string {
 
 export function inferMimeType(filename: string): string {
   return getMimeTypeForExtension(path.extname(filename).toLowerCase());
+}
+
+async function downscaleImageToJpeg(buffer: Buffer, maxDim = 1024): Promise<Buffer> {
+  const image = await loadImage(buffer);
+  const scale = Math.min(1, maxDim / Math.max(1, image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(image, 0, 0, width, height);
+  return canvas.toBuffer("image/jpeg", 82);
 }
 
 async function analyzeBlankAndInkFromImageBuffer(buffer: Buffer): Promise<{
@@ -196,94 +226,253 @@ async function runOfflineTesseractOcr(imageBuffer: Buffer): Promise<{
   }
 }
 
-async function runGeminiVisionFallback(
-  buffer: Buffer,
-  ext: string,
-  apiKey: string
-): Promise<{ ok: boolean; reason?: string } | null> {
-  try {
-    const mimeType = getMimeTypeForExtension(ext);
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text:
-                  'Kiểm tra tài liệu này có chứa chữ viết tay, ghi chép bài học, chữ viết hoặc công thức học tập thật hay không (từ chối giấy trắng, ảnh phong cảnh, ảnh selfie hoặc ảnh không có nội dung học). Chỉ trả về JSON đúng mẫu: {"hasWritingOrHandwriting": boolean, "reason": string}.',
-              },
-              {
-                inlineData: {
-                  mimeType,
-                  data: buffer.toString("base64"),
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0,
-        },
-      }),
-    });
+function formatGatewayRejection(reasonCode: string | undefined): string {
+  switch (reasonCode) {
+    case "BLANK_OR_EMPTY":
+      return "AI Gateway từ chối: tài liệu trống hoặc không có chữ viết học tập.";
+    case "NON_STUDY_IMAGE":
+      return "AI Gateway từ chối: ảnh không chứa ghi chép học tập, bài tập hoặc công thức.";
+    case "INJECTION_ATTEMPT":
+      return "Tài liệu chứa nội dung không hợp lệ và đã bị chặn bởi bộ lọc an toàn.";
+    default:
+      return "Không phát hiện nội dung học tập rõ ràng trong tài liệu. Vui lòng chụp lại rõ nét hơn.";
+  }
+}
 
-    if (!response.ok) {
+async function invokeAiGateway(payload: {
+  kind: "image" | "text";
+  mimeType: string;
+  sha256: string;
+  base64Data?: string;
+  textExcerpt?: string;
+}): Promise<{ hasStudyContent: boolean; confidence: number; reasonCode: string } | null> {
+  const externalGatewayUrl = process.env.CLOUD_GARDEN_AI_GATEWAY_URL?.trim();
+  const bodyObj = {
+    version: 1,
+    ...payload,
+  };
+
+  if (externalGatewayUrl) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 11_000);
+    try {
+      const targetUrl = `${externalGatewayUrl.replace(/\/+$/, "")}/api/ai/validate`;
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const gatewayToken = process.env.CLOUD_GARDEN_GATEWAY_TOKEN?.trim();
+      if (gatewayToken) {
+        headers["x-cloud-garden-token"] = gatewayToken;
+      }
+      const res = await fetch(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodyObj),
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        hasStudyContent?: boolean;
+        confidence?: number;
+        reasonCode?: string;
+      };
+      if (typeof data.hasStudyContent !== "boolean" || typeof data.confidence !== "number") {
+        return null;
+      }
+      return {
+        hasStudyContent: data.hasStudyContent,
+        confidence: data.confidence,
+        reasonCode: data.reasonCode || "UNREADABLE",
+      };
+    } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const gateway = getDefaultAiGatewayService();
+  if (!gateway.hasProvider()) {
+    return null;
+  }
+
+  const rawBytes = Buffer.from(JSON.stringify(bodyObj), "utf8");
+  const out = await gateway.handleHttpRequest({
+    method: "POST",
+    contentType: "application/json",
+    origin: null,
+    rawBodyBytes: rawBytes,
+    clientKey: "local-validator",
+  });
+
+  if (out.status !== 200) {
+    return null;
+  }
+  const hasStudyContent = out.body.hasStudyContent;
+  const confidence = out.body.confidence;
+  const reasonCode = out.body.reasonCode;
+  if (typeof hasStudyContent !== "boolean" || typeof confidence !== "number") {
+    return null;
+  }
+  return {
+    hasStudyContent,
+    confidence,
+    reasonCode: typeof reasonCode === "string" ? reasonCode : "UNREADABLE",
+  };
+}
+
+async function tryAiGatewayValidation(options: {
+  buffer: Buffer;
+  ext: string;
+  textPreview?: string;
+}): Promise<EvidenceValidationResult | null> {
+  if (!isAiGatewayConfigured()) {
+    return null;
+  }
+
+  const { buffer, ext, textPreview } = options;
+  const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
+
+  try {
+    if (ext === ".txt" || ext === ".md" || ext === ".docx") {
+      const excerpt = (textPreview || "").trim().slice(0, 2500);
+      const charCount = countMeaningfulChars(excerpt);
+      if (charCount < 15) {
+        return null;
+      }
+      const res = await invokeAiGateway({
+        kind: "text",
+        mimeType: ext === ".md" ? "text/markdown" : "text/plain",
+        sha256,
+        textExcerpt: excerpt,
+      });
+      if (!res) return null;
+      if (!res.hasStudyContent) {
+        return {
+          valid: false,
+          method: "rejected",
+          charCount,
+          confidence: res.confidence,
+          previewText: excerpt.slice(0, 180),
+          error: formatGatewayRejection(res.reasonCode),
+        };
+      }
+      return {
+        valid: true,
+        method: "ai-gateway",
+        charCount,
+        confidence: res.confidence,
+        previewText: excerpt.replace(/\s+/g, " ").slice(0, 240),
+      };
     }
 
-    const payload = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) return null;
+    if (ext === ".pdf") {
+      const parser = new PDFParse({ data: new Uint8Array(buffer) });
+      try {
+        const textResult = await parser.getText({ first: 5 });
+        const joined = (textResult.text || "").replace(/\s+/g, " ").trim();
+        const embeddedChars = countMeaningfulChars(joined);
+        if (embeddedChars >= 15) {
+          const res = await invokeAiGateway({
+            kind: "text",
+            mimeType: "application/pdf",
+            sha256,
+            textExcerpt: joined.slice(0, 2500),
+          });
+          if (!res) return null;
+          if (!res.hasStudyContent) {
+            return {
+              valid: false,
+              method: "rejected",
+              charCount: embeddedChars,
+              confidence: res.confidence,
+              previewText: joined.slice(0, 180),
+              error: formatGatewayRejection(res.reasonCode),
+            };
+          }
+          return {
+            valid: true,
+            method: "ai-gateway",
+            charCount: embeddedChars,
+            confidence: res.confidence,
+            previewText: joined.slice(0, 240),
+          };
+        }
 
-    const parsed = JSON.parse(rawText) as {
-      hasWritingOrHandwriting?: boolean;
-      reason?: string;
-    };
-    return {
-      ok: Boolean(parsed.hasWritingOrHandwriting),
-      reason: parsed.reason,
-    };
+        const shot = await parser.getScreenshot({
+          first: 1,
+          scale: 1.5,
+          imageBuffer: true,
+          imageDataUrl: false,
+        });
+        const firstPage = shot.pages[0]?.data;
+        if (!firstPage || firstPage.length === 0) return null;
+        const jpeg = await downscaleImageToJpeg(Buffer.from(firstPage));
+        const res = await invokeAiGateway({
+          kind: "image",
+          mimeType: "image/jpeg",
+          sha256,
+          base64Data: jpeg.toString("base64"),
+        });
+        if (!res) return null;
+        if (!res.hasStudyContent) {
+          return {
+            valid: false,
+            method: "rejected",
+            charCount: 0,
+            confidence: res.confidence,
+            previewText: "",
+            error: formatGatewayRejection(res.reasonCode),
+          };
+        }
+        return {
+          valid: true,
+          method: "ai-gateway",
+          charCount: 24,
+          confidence: res.confidence,
+          previewText: `Đã kiểm duyệt qua AI Gateway (${res.reasonCode})`,
+        };
+      } finally {
+        await parser.destroy().catch(() => {});
+      }
+    }
+
+    // Images (.png, .jpg, .jpeg, .webp)
+    if (ext !== ".heic") {
+      const jpeg = await downscaleImageToJpeg(buffer);
+      const res = await invokeAiGateway({
+        kind: "image",
+        mimeType: "image/jpeg",
+        sha256,
+        base64Data: jpeg.toString("base64"),
+      });
+      if (!res) return null;
+      if (!res.hasStudyContent) {
+        return {
+          valid: false,
+          method: "rejected",
+          charCount: 0,
+          confidence: res.confidence,
+          previewText: "",
+          error: formatGatewayRejection(res.reasonCode),
+        };
+      }
+      return {
+        valid: true,
+        method: "ai-gateway",
+        charCount: 24,
+        confidence: res.confidence,
+        previewText: `Đã kiểm duyệt qua AI Gateway (${res.reasonCode})`,
+      };
+    }
   } catch {
     return null;
   }
-}
 
-async function tryGeminiFallback(
-  buffer: Buffer,
-  ext: string,
-  geminiApiKey: string | null | undefined,
-  charCount: number,
-  previewText: string
-): Promise<EvidenceValidationResult | null> {
-  const effectiveKey = geminiApiKey?.trim() || process.env.GEMINI_API_KEY?.trim() || "";
-  if (!effectiveKey) {
-    return null;
-  }
-  const geminiResult = await runGeminiVisionFallback(buffer, ext, effectiveKey);
-  if (geminiResult?.ok) {
-    return {
-      valid: true,
-      method: "gemini-vision-fallback",
-      charCount: Math.max(charCount, 12),
-      confidence: 0.9,
-      previewText: geminiResult.reason || previewText || "Đã xác nhận bằng AI Vision",
-    };
-  }
   return null;
 }
 
-async function validatePdfCrossPlatform(
-  buffer: Buffer,
-  geminiApiKey?: string | null
-): Promise<EvidenceValidationResult> {
+async function validatePdfCrossPlatform(buffer: Buffer): Promise<EvidenceValidationResult> {
   const parser = new PDFParse({ data: new Uint8Array(buffer) });
   try {
     const textResult = await parser.getText({ first: 5 });
@@ -310,7 +499,6 @@ async function validatePdfCrossPlatform(
     const ocrTexts: string[] = [];
     let confSum = 0;
     let confCount = 0;
-    let maxInk = 0;
     let allBlank = true;
 
     for (const page of shotResult.pages) {
@@ -319,10 +507,6 @@ async function validatePdfCrossPlatform(
       const metrics = await analyzeBlankAndInkFromImageBuffer(pageBuffer);
       if (!metrics.isBlank) {
         allBlank = false;
-      }
-      maxInk = Math.max(maxInk, metrics.inkRatio);
-
-      if (!metrics.isBlank) {
         const recognized = await runOfflineTesseractOcr(pageBuffer);
         if (recognized.text) {
           ocrTexts.push(recognized.text);
@@ -346,23 +530,6 @@ async function validatePdfCrossPlatform(
         confidence: avgConf,
         previewText,
       };
-    }
-
-    const borderline =
-      !allBlank &&
-      ((charCount >= 4 && charCount < 12) ||
-        (charCount >= 12 && avgConf < 0.25) ||
-        (charCount < 12 && maxInk >= 0.015));
-
-    if (borderline) {
-      const geminiRes = await tryGeminiFallback(
-        buffer,
-        ".pdf",
-        geminiApiKey,
-        charCount,
-        previewText
-      );
-      if (geminiRes) return geminiRes;
     }
 
     return {
@@ -391,8 +558,7 @@ async function validatePdfCrossPlatform(
 
 async function validateImageCrossPlatform(
   buffer: Buffer,
-  ext: string,
-  geminiApiKey?: string | null
+  ext: string
 ): Promise<EvidenceValidationResult> {
   let metrics: { isBlank: boolean; inkRatio: number; stdDev: number };
   try {
@@ -445,16 +611,6 @@ async function validateImageCrossPlatform(
     };
   }
 
-  const borderline =
-    (charCount >= 4 && charCount < 12) ||
-    (charCount >= 12 && avgConfidence < 0.25) ||
-    (charCount < 12 && metrics.inkRatio >= 0.015);
-
-  if (borderline) {
-    const geminiRes = await tryGeminiFallback(buffer, ext, geminiApiKey, charCount, previewText);
-    if (geminiRes) return geminiRes;
-  }
-
   return {
     valid: false,
     method: "rejected",
@@ -469,9 +625,8 @@ async function validateImageCrossPlatform(
 export async function validateEvidenceFile(options: {
   buffer: Buffer;
   originalName: string;
-  geminiApiKey?: string | null;
 }): Promise<EvidenceValidationResult> {
-  const { buffer, originalName, geminiApiKey } = options;
+  const { buffer, originalName } = options;
 
   if (!buffer || buffer.length === 0) {
     return {
@@ -508,20 +663,22 @@ export async function validateEvidenceFile(options: {
     };
   }
 
+  // Security Gate: Verify binary magic signature before parsing/OCR/AI
+  const magic = verifyFileMagicBytes(buffer, ext);
+  if (!magic.ok) {
+    return {
+      valid: false,
+      method: "rejected",
+      charCount: 0,
+      confidence: 0,
+      previewText: "",
+      error: magic.reason || "Chữ ký file không khớp với định dạng mở rộng.",
+    };
+  }
+
   // Tier 0: Fast-Path text files
   if (ext === ".txt" || ext === ".md") {
     const decoded = buffer.toString("utf8");
-    if (decoded.includes("\u0000")) {
-      return {
-        valid: false,
-        method: "rejected",
-        charCount: 0,
-        confidence: 0,
-        previewText: "",
-        error: "File văn bản chứa dữ liệu nhị phân không hợp lệ.",
-      };
-    }
-
     const charCount = countMeaningfulChars(decoded);
     if (charCount < 15) {
       return {
@@ -533,6 +690,9 @@ export async function validateEvidenceFile(options: {
         error: `Nội dung chữ viết quá ngắn hoặc rỗng (${charCount} ký tự chữ/số, cần tối thiểu 15 ký tự ghi chép).`,
       };
     }
+
+    const aiRes = await tryAiGatewayValidation({ buffer, ext, textPreview: decoded });
+    if (aiRes) return aiRes;
 
     return {
       valid: true,
@@ -559,6 +719,10 @@ export async function validateEvidenceFile(options: {
           error: `File Word trống hoặc không đủ chữ viết (${charCount} ký tự, cần tối thiểu 15 ký tự).`,
         };
       }
+
+      const aiRes = await tryAiGatewayValidation({ buffer, ext, textPreview: text });
+      if (aiRes) return aiRes;
+
       return {
         valid: true,
         method: "fast-path-docx",
@@ -578,7 +742,13 @@ export async function validateEvidenceFile(options: {
     }
   }
 
-  // Tier 1 (macOS native): Apple Vision + PDFKit CLI
+  // Tier 1: Always attempt Stateless AI Gateway first when configured, with automatic offline fallback
+  const aiRes = await tryAiGatewayValidation({ buffer, ext });
+  if (aiRes) {
+    return aiRes;
+  }
+
+  // Tier 2 (Offline fallback on macOS): Apple Vision + PDFKit CLI
   if (shouldUseAppleVision()) {
     const ocrBin = getOcrBinaryPath();
     const tmpPath = path.join(os.tmpdir(), `cg-ocr-${crypto.randomUUID()}${ext}`);
@@ -595,17 +765,6 @@ export async function validateEvidenceFile(options: {
           confidence: ocr.avgConfidence,
           previewText: ocr.previewText,
         };
-      }
-
-      if (ocr.borderline) {
-        const geminiRes = await tryGeminiFallback(
-          buffer,
-          ext,
-          geminiApiKey,
-          ocr.charCount,
-          ocr.previewText
-        );
-        if (geminiRes) return geminiRes;
       }
 
       return {
@@ -636,12 +795,12 @@ export async function validateEvidenceFile(options: {
     }
   }
 
-  // Tier 1 (Cross-platform offline JS): pdf-parse + tesseract.js
+  // Tier 2 (Offline fallback on Windows/Linux or forced JS): pdf-parse + tesseract.js
   try {
     if (ext === ".pdf") {
-      return await validatePdfCrossPlatform(buffer, geminiApiKey);
+      return await validatePdfCrossPlatform(buffer);
     }
-    return await validateImageCrossPlatform(buffer, ext, geminiApiKey);
+    return await validateImageCrossPlatform(buffer, ext);
   } catch {
     return {
       valid: false,

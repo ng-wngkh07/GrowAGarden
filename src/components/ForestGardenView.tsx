@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Trees, Flower2, Sparkles, BookOpen, Calendar, Clock, X, ExternalLink } from "lucide-react";
 import type { GardenMode } from "@/lib/plants";
 import type { AppState, MaturePlant } from "@/lib/types";
-import { PlantArtwork } from "./PlantArtwork";
+import { Preview3DStage } from "./Preview3DStage";
 
 interface ForestGardenViewProps {
   state: AppState;
@@ -144,12 +144,7 @@ export function ForestGardenView({ state, onModeChange }: ForestGardenViewProps)
               </div>
 
               <div className="my-2">
-                <PlantArtwork
-                  species={plant.species}
-                  level={5}
-                  size={150}
-                  goldenAura={plant.goldenCount > 0}
-                />
+                <Preview3DStage itemId={plant.speciesId} level={5} size={150} />
               </div>
 
               <div className="w-full">
@@ -196,12 +191,7 @@ export function ForestGardenView({ state, onModeChange }: ForestGardenViewProps)
 
             <div className="space-y-5 p-6">
               <div className="flex flex-col items-center gap-4 rounded-2xl bg-[#F3F6F3] p-4 sm:flex-row">
-                <PlantArtwork
-                  species={selectedPlant.species}
-                  level={5}
-                  size={120}
-                  goldenAura={selectedPlant.goldenCount > 0}
-                />
+                <Preview3DStage itemId={selectedPlant.speciesId} level={5} interactive size={135} />
                 <div className="space-y-1.5 text-sm">
                   <div className="flex items-center gap-2 text-[#15251D]">
                     <Calendar className="h-4 w-4 text-[#1E6B45]" aria-hidden="true" />

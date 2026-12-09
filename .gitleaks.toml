@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Documentation / test placeholder examples only"
+regexes = ['''^(AIza\.{3}|AIza-test-placeholder-key-not-real)$''']

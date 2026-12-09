@@ -65,9 +65,11 @@ describe("evidence-validator", () => {
 
   afterEach(() => {
     delete process.env.CLOUD_GARDEN_FORCE_JS_OCR;
+    delete process.env.CLOUD_GARDEN_DISABLE_AI_GATEWAY;
   });
 
   it("rejects 0-byte and whitespace-only text files immediately", async () => {
+    process.env.CLOUD_GARDEN_DISABLE_AI_GATEWAY = "1";
     const emptyRes = await validateEvidenceFile({
       buffer: Buffer.alloc(0),
       originalName: "empty.txt",
@@ -83,6 +85,7 @@ describe("evidence-validator", () => {
   });
 
   it("accepts real Vietnamese text notes via fast-path", async () => {
+    process.env.CLOUD_GARDEN_DISABLE_AI_GATEWAY = "1";
     const res = await validateEvidenceFile({
       buffer: Buffer.from("Ghi chép môn Giải tích 1: Đạo hàm cấp cao và khai triển Taylor."),
       originalName: "giai-tich.txt",
@@ -94,6 +97,7 @@ describe("evidence-validator", () => {
 
   if (process.platform === "darwin") {
     it("rejects blank PNG and accepts text PNG via Apple Vision on macOS", async () => {
+      process.env.CLOUD_GARDEN_DISABLE_AI_GATEWAY = "1";
       const blankRes = await validateEvidenceFile({
         buffer: blankPng,
         originalName: "blank-page.png",
@@ -111,6 +115,7 @@ describe("evidence-validator", () => {
   }
 
   it("rejects blank PNG, accepts text PNG via offline Tesseract, and accepts PDF text layer", async () => {
+    process.env.CLOUD_GARDEN_DISABLE_AI_GATEWAY = "1";
     process.env.CLOUD_GARDEN_FORCE_JS_OCR = "1";
 
     const blankRes = await validateEvidenceFile({

@@ -14,6 +14,10 @@ export type PlantModelSource =
       engine: "gltf";
       url: string;
       baseScale: number;
+    }
+  | {
+      engine: "procedural-flower";
+      flowerStyle: "rose" | "lotus" | "sunflower" | "lavender";
     };
 
 export interface PlantSpecies {
@@ -250,6 +254,129 @@ export const PLANT_CATALOG: PlantSpecies[] = [
       engine: "gltf",
       url: "/models/flower_heliophila/flower_heliophila_1k.gltf",
       baseScale: 3.4,
+    },
+  },
+  {
+    id: "tu-dang-tim",
+    name: "Tử Đằng Tím",
+    latinName: "Wisteria sinensis",
+    kind: "tree",
+    rarity: "rare",
+    xpRequired: 1400,
+    description: "Chuỗi hoa tím rủ xuống như thác mây, tỏa hương dịu cho giờ học đêm khuya.",
+    palette: { primary: "#7E57C2", secondary: "#B39DDB", accent: "#EDE7F6", trunk: "#5D4037" },
+    modelSource: {
+      engine: "ez-tree",
+      preset: "Ash Medium",
+      leafTint: 0x9575cd,
+      barkTint: 0x5d4037,
+      seedOffset: 909,
+    },
+  },
+  {
+    id: "bao-thu-baobab",
+    name: "Bảo Thụ Baobab",
+    latinName: "Adansonia digitata",
+    kind: "tree",
+    rarity: "rare",
+    xpRequired: 1400,
+    description: "Thân cổ thụ khổng lồ tích trữ tri thức bền bỉ qua mọi mùa nắng mưa.",
+    palette: { primary: "#3E7B4F", secondary: "#7BB661", accent: "#E9C46A", trunk: "#7D5A44" },
+    modelSource: {
+      engine: "ez-tree",
+      preset: "Oak Large",
+      leafTint: 0x6ba349,
+      barkTint: 0x8a694e,
+      seedOffset: 1010,
+    },
+  },
+  {
+    id: "pha-le-tuyet",
+    name: "Cây Pha Lê Tuyết",
+    latinName: "Crystallum borealis",
+    kind: "tree",
+    rarity: "legendary",
+    xpRequired: 2000,
+    description: "Tán băng ngọc phản chiếu ánh cực quang, dành cho người đạt kỷ luật thép.",
+    palette: { primary: "#228BE6", secondary: "#74C0FC", accent: "#E7F5FF", trunk: "#4C6EF5" },
+    modelSource: {
+      engine: "ez-tree",
+      preset: "Pine Large",
+      leafTint: 0x74c0fc,
+      barkTint: 0x5c7cfa,
+      seedOffset: 1111,
+    },
+  },
+  {
+    id: "den-long-ma-thuat",
+    name: "Cây Đèn Lồng Ma Thuật",
+    latinName: "Physalis arboris",
+    kind: "tree",
+    rarity: "legendary",
+    xpRequired: 2000,
+    description: "Mỗi nhành cây tỏa sáng như ngọn đèn lồng dẫn lối giữa khu rừng đêm.",
+    palette: { primary: "#E67700", secondary: "#FFA94D", accent: "#FFE066", trunk: "#4E342E" },
+    modelSource: {
+      engine: "ez-tree",
+      preset: "Ash Large",
+      leafTint: 0xffa94d,
+      seedOffset: 1212,
+    },
+  },
+  {
+    id: "hoa-hong-do",
+    name: "Hoa Hồng Nhung",
+    latinName: "Rosa gallica",
+    kind: "flower",
+    rarity: "rare",
+    xpRequired: 1400,
+    description: "Nhiều lớp cánh đỏ nhung 3D xoắn ốc, biểu tượng của đam mê học hỏi.",
+    palette: { primary: "#C92A2A", secondary: "#F06595", accent: "#FFE3E3", trunk: "#2B8A3E" },
+    modelSource: {
+      engine: "procedural-flower",
+      flowerStyle: "rose",
+    },
+  },
+  {
+    id: "hoa-sen-ho",
+    name: "Hoa Sen Ngọc",
+    latinName: "Nelumbo nucifera",
+    kind: "flower",
+    rarity: "legendary",
+    xpRequired: 2000,
+    description: "Đài sen thanh cao nở từng lớp cánh hồng phấn và nhụy vàng rực sáng.",
+    palette: { primary: "#E64980", secondary: "#FCC2D7", accent: "#FFD43B", trunk: "#2F9E44" },
+    modelSource: {
+      engine: "procedural-flower",
+      flowerStyle: "lotus",
+    },
+  },
+  {
+    id: "hoa-huong-duong",
+    name: "Hoa Hướng Dương Mặt Trời",
+    latinName: "Helianthus annuus",
+    kind: "flower",
+    rarity: "common",
+    xpRequired: 1000,
+    description: "Đóa hoa vàng rực vươn cao đón nắng mai suốt từng phiên học tập.",
+    palette: { primary: "#F59F00", secondary: "#FFE066", accent: "#5C3D2E", trunk: "#37B24D" },
+    modelSource: {
+      engine: "procedural-flower",
+      flowerStyle: "sunflower",
+    },
+  },
+  {
+    id: "hoa-oai-huong",
+    name: "Hoa Oải Hương Tím",
+    latinName: "Lavandula angustifolia",
+    kind: "flower",
+    rarity: "rare",
+    xpRequired: 1400,
+    description: "Bụi hoa tím biếc đung đưa trong gió giúp tâm trí an yên sâu sắc.",
+    palette: { primary: "#7048E8", secondary: "#B197FC", accent: "#E5DBFF", trunk: "#2B8A3E" },
+    modelSource: {
+      engine: "procedural-flower",
+      flowerStyle: "lavender",
     },
   },
 ];

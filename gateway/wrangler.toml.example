@@ -1,0 +1,8 @@
+name = "cloud-garden-ai-gateway"
+main = "cloudflare-worker.mjs"
+compatibility_date = "2026-12-01"
+
+# Never put GEMINI_API_KEY in this file.
+# Set secrets via:
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put GATEWAY_TOKEN   (optional)

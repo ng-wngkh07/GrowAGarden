@@ -14,6 +14,7 @@
     "dist:dir": "npm run build:standalone && electron-builder --dir",
     "dist:mac": "npm run build:standalone && electron-builder --mac --publish never",
     "dist:win": "npm run build:standalone && electron-builder --win --publish never",
+    "security:audit": "node scripts/security-audit.mjs",
     "start": "next start",
     "test": "vitest run"
   },

@@ -20,12 +20,15 @@ import {
   ListTree,
   X,
   RotateCcw,
+  Orbit,
+  Grid,
 } from "lucide-react";
 import dynamic from "next/dynamic";
+import type { CharizardBranch } from "@/lib/catalog";
 import type { GardenMode } from "@/lib/plants";
 import type { WeatherState } from "@/lib/xp-engine";
 import { getTimeOfDayFromHour, type TimeOfDay } from "@/lib/scene3d/timeOfDay";
-import type { AppState, MaturePlant, SessionCompleteResponse } from "@/lib/types";
+import type { AppState, FinisherEvent, MaturePlant, SessionCompleteResponse } from "@/lib/types";
 import { StudyActionDock } from "./StudyActionDock";
 import { EvidenceSubmitDialog } from "./EvidenceSubmitDialog";
 import { RewardAndSeedDialog } from "./RewardAndSeedDialog";
@@ -33,6 +36,9 @@ import { SettingsDialog } from "./SettingsDialog";
 import { EvidenceVaultDialog } from "./EvidenceVaultDialog";
 import { SessionHistoryDialog } from "./SessionHistoryDialog";
 import { MaturePlantJournalDialog } from "./MaturePlantJournalDialog";
+import { OnboardingTutorial } from "./OnboardingTutorial";
+import { GachaDialog } from "./GachaDialog";
+import { CollectionDialog } from "./CollectionDialog";
 import { BrandLogo } from "./BrandLogo";
 
 const GardenScene3D = dynamic(
@@ -68,7 +74,7 @@ function getWeatherMeta(weather: WeatherState, timeOfDay: TimeOfDay, missedDays:
     };
   }
   return {
-    label: `Mưa to${missedDays > 0 ? ` · lỡ ${missedDays} ngày` : ""}`,
+    label: `Bão sấm sét${missedDays > 0 ? ` · vắng ${missedDays} ngày` : ""}`,
     Icon: CloudLightning,
     tone: "text-[#6366F1]",
   };
@@ -102,10 +108,19 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [gachaOpen, setGachaOpen] = useState(false);
+  const [collectionOpen, setCollectionOpen] = useState(false);
+  const [tutorialReplayOpen, setTutorialReplayOpen] = useState(false);
   const [rulesCardOpen, setRulesCardOpen] = useState(false);
   const [forestListOpen, setForestListOpen] = useState(false);
   const [selectedMaturePlant, setSelectedMaturePlant] = useState<MaturePlant | null>(null);
   const [completionResult, setCompletionResult] = useState<SessionCompleteResponse | null>(null);
+  const [finisherSignal, setFinisherSignal] = useState<{
+    key: number;
+    event: FinisherEvent;
+  } | null>(null);
+  const [charizardBranchModalOpen, setCharizardBranchModalOpen] = useState(false);
+  const [gpuInfo, setGpuInfo] = useState<{ tier: string; gpuName: string } | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const forestListDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -162,11 +177,39 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
     }
   }
 
+  const triggerFinisher = useCallback((event: FinisherEvent) => {
+    setFinisherSignal({ key: Date.now(), event });
+  }, []);
+
   const handleSessionCompleted = (result: SessionCompleteResponse) => {
     setSubmitOpen(false);
     setState(result.state);
     setCompletionResult(result);
+    if (result.finisherEvent?.needsBranchChoice) {
+      setCharizardBranchModalOpen(true);
+    } else if (result.finisherEvent) {
+      triggerFinisher(result.finisherEvent);
+    }
     setRewardOpen(true);
+  };
+
+  const handleSelectCharizardBranch = async (branch: CharizardBranch) => {
+    const res = await fetch("/api/collection/evolve-branch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId: "charizard", branch }),
+    });
+    if (res.ok) {
+      await refreshState();
+      setCharizardBranchModalOpen(false);
+      triggerFinisher({
+        itemId: "charizard",
+        category: "character",
+        name: "Charizard",
+        finisherName: "Blast Burn / G-Max Wildfire 3D",
+        evolutionBranch: branch,
+      });
+    }
   };
 
   const handleModeChange = async (mode: GardenMode) => {
@@ -191,7 +234,15 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
   );
   const WeatherIcon = weatherMeta.Icon;
 
+  const activeCompanion = state.activeCompanion;
   const activePlant = state.activePlant;
+  const heroName = activeCompanion?.item.name ?? activePlant?.species.name ?? "Vườn Mây";
+  const heroLevel = activeCompanion?.level ?? activePlant?.level ?? 1;
+  const heroStage = activeCompanion?.stageName ?? activePlant?.stageName ?? "Sẵn sàng";
+  const heroXp = activeCompanion?.xp ?? activePlant?.xp ?? 0;
+  const heroXpReq = activeCompanion?.xpRequired ?? activePlant?.xpRequired ?? 1000;
+  const heroPct = activeCompanion?.progressPercent ?? activePlant?.progressPercent ?? 0;
+
   const treeCount = state.maturePlants.filter((p) => p.species.kind === "tree").length;
   const flowerCount = state.maturePlants.filter((p) => p.species.kind === "flower").length;
   const isStudying = Boolean(state.activeSession && state.activeSession.status === "active");
@@ -202,78 +253,87 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
       data-weather={effectiveWeather}
       className="relative h-[100dvh] w-screen overflow-hidden select-none"
     >
-      {/* Layer 0: Full-Horizon 3D Living Botanical Garden */}
+      {/* Layer 0: GPU-Adaptive Full-Horizon 3D Living Botanical & Anime World */}
       <GardenScene3D
         viewMode={viewMode}
         timeOfDay={effectiveTime}
         weather={effectiveWeather}
+        activeBiomeId={state.profile.activeBiomeId}
+        graphicsQuality={state.profile.graphicsQuality}
+        activeCompanion={activeCompanion}
         activePlant={activePlant}
         maturePlants={state.maturePlants}
         isStudying={isStudying}
         goldenChancePct={goldenChancePct}
+        finisherSignal={finisherSignal}
+        onFinisherFinished={() => setFinisherSignal(null)}
         onSelectMaturePlant={(p) => setSelectedMaturePlant(p)}
+        onGpuDetected={(info) => setGpuInfo(info)}
       />
+
+      {/* Cinematic 3D Finisher Cutscene Banner */}
+      {finisherSignal && (
+        <div className="pointer-events-none fixed inset-x-0 top-24 z-30 flex justify-center px-4">
+          <div className="rounded-3xl border border-[#F59E0B]/70 bg-black/75 px-6 py-3 text-center text-white shadow-2xl backdrop-blur-md">
+            <div className="text-[11px] font-bold tracking-widest text-[#FACC15] uppercase">
+              Kích Hoạt Chiêu Thức Trả Thưởng 3D
+            </div>
+            <div className="font-serif-botanical text-xl font-bold">
+              {finisherSignal.event.name} — {finisherSignal.event.finisherName}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Layer 1: Perimeter Game HUD */}
       <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
         {/* TOP PERIMETER */}
         <header className="flex flex-wrap items-start justify-between gap-2.5">
-          {/* Top-Left: Plant Crest OR Forest Crest + Weather & Streak Pill */}
-          <div className="pointer-events-auto game-hud-glass flex max-w-full flex-col gap-2 rounded-3xl px-4 py-3 sm:min-w-[300px]">
+          {/* Top-Left: Active Companion/Plant Crest + Streak Weather + Orb Countdown */}
+          <div className="pointer-events-auto game-hud-glass flex max-w-full flex-col gap-2 rounded-3xl px-4 py-3 sm:min-w-[310px]">
             {viewMode === "nursery" ? (
-              activePlant ? (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <BrandLogo size={38} className="shrink-0 drop-shadow-xs" />
-                      <div className="min-w-0">
-                        <h1 className="font-serif-botanical truncate text-base font-bold leading-tight">
-                          {activePlant.species.name}
-                        </h1>
-                        <p className="game-hud-muted truncate text-xs">
-                          Cấp {activePlant.level}/5 · {activePlant.stageName}
-                        </p>
-                      </div>
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <BrandLogo size={38} className="shrink-0 drop-shadow-xs" />
+                    <div className="min-w-0">
+                      <h1 className="font-serif-botanical truncate text-base font-bold leading-tight">
+                        {heroName}
+                      </h1>
+                      <p className="game-hud-muted truncate text-xs">
+                        Cấp {heroLevel}/5 · {heroStage}
+                        {activeCompanion ? ` · ${activeCompanion.stars}★` : ""}
+                      </p>
                     </div>
-                    <span className="game-hud-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
-                      <Flame className="h-3.5 w-3.5 text-[#E39B12]" aria-hidden="true" />
-                      {state.profile.streakDays}d
+                  </div>
+                  <span className="game-hud-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
+                    <Flame className="h-3.5 w-3.5 text-[#E39B12]" aria-hidden="true" />
+                    {state.profile.streakDays}d
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="game-hud-muted">XP tiến hóa 3D</span>
+                    <span className="font-mono-timer">
+                      {heroXp} / {heroXpReq}
                     </span>
                   </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-semibold">
-                      <span className="game-hud-muted">XP trưởng thành</span>
-                      <span className="font-mono-timer">
-                        {activePlant.xp} / {activePlant.xpRequired}
-                      </span>
-                    </div>
+                  <div
+                    className="h-2.5 w-full overflow-hidden rounded-full bg-black/10"
+                    role="progressbar"
+                    aria-valuenow={heroXp}
+                    aria-valuemin={0}
+                    aria-valuemax={heroXpReq}
+                    aria-label="Kinh nghiệm tiến hóa"
+                  >
                     <div
-                      className="h-2.5 w-full overflow-hidden rounded-full bg-black/10"
-                      role="progressbar"
-                      aria-valuenow={activePlant.xp}
-                      aria-valuemin={0}
-                      aria-valuemax={activePlant.xpRequired}
-                      aria-label="Kinh nghiệm của cây"
-                    >
-                      <div
-                        className="h-full rounded-full bg-[#1E7A4C] transition-all duration-500"
-                        style={{ width: `${activePlant.progressPercent}%` }}
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-center gap-2.5">
-                  <BrandLogo size={38} className="shrink-0 drop-shadow-xs" />
-                  <div>
-                    <h1 className="font-serif-botanical text-base font-bold">Vườn Mây</h1>
-                    <p className="game-hud-muted text-xs">
-                      Sẵn sàng chọn hạt giống mới bên dưới
-                    </p>
+                      className="h-full rounded-full bg-[#1E7A4C] transition-all duration-500"
+                      style={{ width: `${heroPct}%` }}
+                    />
                   </div>
                 </div>
-              )
+              </>
             ) : (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-3">
@@ -317,14 +377,14 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
               </div>
             )}
 
-            {/* Real-time Streak Weather Strip */}
+            {/* Real-time Streak Weather + 5h Orb Counter */}
             <div className="flex items-center justify-between gap-2 border-t border-black/10 pt-1.5 text-[11px] font-semibold">
               <span className="inline-flex items-center gap-1.5">
                 <WeatherIcon className={`h-3.5 w-3.5 ${weatherMeta.tone}`} aria-hidden="true" />
                 <span>{weatherMeta.label}</span>
               </span>
               <span className="game-hud-muted">
-                {isPreviewing ? "Xem thử" : getTimeLabel(effectiveTime).split(" (")[0]}
+                Cầu 5h: còn {state.profile.minutesToNextOrb}p
               </span>
             </div>
           </div>
@@ -334,6 +394,26 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
             aria-label="Điều hướng trò chơi"
             className="pointer-events-auto relative flex flex-wrap items-center gap-2"
           >
+            <button
+              type="button"
+              onClick={() => setGachaOpen(true)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#F59E0B] to-[#EA580C] px-3.5 text-xs font-bold text-white shadow-md transition hover:brightness-105 sm:text-sm"
+            >
+              <Orbit className="h-4 w-4" aria-hidden="true" />
+              <span>Gacha ({state.profile.gachaOrbs})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCollectionOpen(true)}
+              className="game-btn-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold sm:text-sm"
+            >
+              <Grid className="h-4 w-4 text-[#1E7A4C]" aria-hidden="true" />
+              <span>
+                Bộ sưu tập ({state.collection.length}/{state.fullCatalog.length})
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setViewMode(viewMode === "nursery" ? "forest" : "nursery")}
@@ -347,7 +427,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
               ) : (
                 <>
                   <Sprout className="h-4 w-4 text-[#1E7A4C]" aria-hidden="true" />
-                  <span>Vườn ươm</span>
+                  <span>Trung tâm 3D</span>
                 </>
               )}
             </button>
@@ -359,11 +439,10 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
               className="game-btn-surface inline-flex min-h-[44px] items-center gap-2 rounded-2xl px-3.5 text-xs font-bold sm:text-sm"
             >
               <FolderArchive className="h-4 w-4 text-[#1E7A4C]" aria-hidden="true" />
-              <span className="hidden sm:inline">Bằng chứng</span>
+              <span className="hidden md:inline">Bằng chứng</span>
               <span>({state.evidenceFiles.length})</span>
             </button>
 
-            {/* Environment Preview Popover Trigger */}
             <button
               type="button"
               onClick={() => {
@@ -392,7 +471,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
             {envMenuOpen && (
               <div className="game-hud-glass absolute top-14 right-0 z-20 w-72 space-y-3 rounded-2xl p-4 text-xs shadow-xl">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold">Thời điểm &amp; Thời tiết</span>
+                  <span className="font-bold">Thời điểm &amp; Thời tiết 3D</span>
                   <button
                     type="button"
                     onClick={() => setEnvMenuOpen(false)}
@@ -405,7 +484,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
 
                 <div>
                   <div className="game-hud-muted mb-1.5 font-semibold">
-                    Thời điểm trong ngày {previewTime ? "(Đang xem thử)" : "(Tự động)"}
+                    Thời điểm {previewTime ? "(Đang xem thử)" : "(Tự động)"}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(["dawn", "day", "sunset", "night"] as const).map((t) => (
@@ -433,7 +512,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
                         { id: "clear", label: "Nắng / Trăng sáng" },
                         { id: "drizzle", label: "Mưa nhỏ (lỡ 1d)" },
                         { id: "rain", label: "Mưa vừa (lỡ 2-3d)" },
-                        { id: "heavy_rain", label: "Mưa to (lỡ 4d+)" },
+                        { id: "heavy_rain", label: "Mây đen & Sấm sét" },
                       ] as const
                     ).map((w) => (
                       <button
@@ -482,15 +561,15 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
             >
               <Sparkles className="h-4 w-4 text-[#E39B12]" aria-hidden="true" />
               <span>
-                {goldenChancePct > 0 ? `Trái Vàng x2: ${goldenChancePct}%` : "Cơ chế & Nhiệm vụ"}
+                {goldenChancePct > 0 ? `Trái Vàng x2: ${goldenChancePct}%` : "Cơ chế & Gacha"}
               </span>
               <Info className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
             </button>
 
             {rulesCardOpen && (
-              <div className="game-hud-glass absolute top-14 right-0 w-72 space-y-2 rounded-2xl p-4 text-xs shadow-xl">
+              <div className="game-hud-glass absolute top-14 right-0 w-76 space-y-2 rounded-2xl p-4 text-xs shadow-xl">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold">Luật nuôi trồng</span>
+                  <span className="font-bold">Luật Vườn Tri Thức &amp; Gacha</span>
                   <button
                     type="button"
                     onClick={() => setRulesCardOpen(false)}
@@ -500,10 +579,10 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
-                <p>• <strong>100 XP / giờ</strong> tính theo từng phút (tối thiểu 15 phút).</p>
-                <p>• <strong>Nhiệm vụ đa môn</strong>: 2 môn +40 XP, 3+ môn +90 XP.</p>
-                <p>• <strong>Trái Vàng x2 XP</strong>: học từ 3 giờ có 20% + 10%/giờ thêm (tối đa 80%).</p>
-                <p>• <strong>Thời tiết</strong>: giữ chuỗi → nắng/trăng sáng; mất chuỗi → mưa nhỏ đến mưa to.</p>
+                <p>• <strong>100 XP / giờ</strong> (tối thiểu 15 phút), thưởng đa môn +40 / +90 XP.</p>
+                <p>• <strong>Đủ Cấp 5</strong>: Kích hoạt chiêu thức 3D đặc trưng &amp; nhận <strong>+1 Quả Cầu</strong>.</p>
+                <p>• <strong>Mốc 5 giờ học</strong>: Tự động nhận thêm <strong>+1 Quả Cầu</strong> bổ sung.</p>
+                <p>• <strong>Thời tiết 3D</strong>: Giữ chuỗi → nắng/trăng sáng; lỡ chuỗi → mây đen kéo tới, mưa &amp; sấm sét.</p>
               </div>
             )}
           </div>
@@ -547,7 +626,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
             ) : (
               <div className="game-hud-glass rounded-2xl px-4 py-2.5 text-center text-xs font-semibold">
                 {state.maturePlants.length === 0
-                  ? "Khu rừng đang chờ mầm xanh đầu tiên — quay lại Vườn ươm để học & trồng!"
+                  ? "Khu rừng đang chờ mầm xanh đầu tiên — quay lại Trung tâm 3D để học & trồng!"
                   : "Nhấn trực tiếp vào cây/hoa 3D trong khu vườn để xem nhật ký & tài liệu evidence/"}
               </div>
             )}
@@ -555,13 +634,37 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
 
           <div className="pointer-events-none hidden items-center lg:flex">
             <span className="game-hud-glass rounded-2xl px-3.5 py-2 text-[11px] font-medium">
-              Kéo xoay vườn · Cuộn zoom · Nhấn cây rung lá
+              Kéo xoay 3D · Cuộn zoom · GPU: {gpuInfo?.tier.toUpperCase() || "AUTO"}
             </span>
           </div>
         </footer>
       </div>
 
       {/* DIALOGS */}
+      <OnboardingTutorial
+        open={!state.profile.tutorialCompleted || tutorialReplayOpen}
+        onCompleted={async () => {
+          setTutorialReplayOpen(false);
+          await refreshState();
+        }}
+        onOpenCollection={() => setCollectionOpen(true)}
+      />
+
+      <GachaDialog
+        open={gachaOpen}
+        state={state}
+        onClose={() => setGachaOpen(false)}
+        onUpdated={refreshState}
+      />
+
+      <CollectionDialog
+        open={collectionOpen}
+        state={state}
+        onClose={() => setCollectionOpen(false)}
+        onUpdated={refreshState}
+        onTriggerFinisher={(ev) => triggerFinisher(ev)}
+      />
+
       <EvidenceSubmitDialog
         open={submitOpen}
         sessionId={state.activeSession?.id ?? null}
@@ -578,12 +681,48 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         pendingOverflowXp={state.profile.pendingOverflowXp}
         onClose={() => setRewardOpen(false)}
         onSeedPlanted={refreshState}
+        onOpenGacha={() => setGachaOpen(true)}
+        onPlayFinisher={(ev) => triggerFinisher(ev)}
       />
 
+      {charizardBranchModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+        >
+          <div className="w-[min(460px,100%)] rounded-3xl border border-[#F59E0B] bg-white p-6 shadow-2xl">
+            <h2 className="font-serif-botanical text-xl font-bold text-[#15251D]">
+              Charizard đạt Cấp 5 — Chọn nhánh tiến hóa tối thượng!
+            </h2>
+            <p className="mt-1 text-xs text-[#475D51]">
+              Chọn một trong 3 dạng tối thượng để biến hình 3D và kích hoạt đòn đánh đặc trưng:
+            </p>
+            <div className="mt-4 space-y-2">
+              {(
+                [
+                  { id: "mega-x", title: "Mega Charizard X", desc: "Thân hắc ám · Ngọn lửa xanh lam rực sáng" },
+                  { id: "mega-y", title: "Mega Charizard Y", desc: "Cánh xé gió · Năng lượng mặt trời" },
+                  { id: "gigantamax", title: "Gigantamax Charizard", desc: "Cánh lửa khổng lồ · Bão mây đỏ" },
+                ] as const
+              ).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => handleSelectCharizardBranch(b.id)}
+                  className="flex w-full flex-col rounded-2xl border border-[#FCD34D] bg-[#FEF5DF] px-4 py-3 text-left hover:bg-[#FDE68A]"
+                >
+                  <span className="font-bold text-[#78350F]">{b.title}</span>
+                  <span className="text-xs text-[#92400E]">{b.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       <EvidenceVaultDialog open={vaultOpen} state={state} onClose={() => setVaultOpen(false)} />
-
       <SessionHistoryDialog open={historyOpen} state={state} onClose={() => setHistoryOpen(false)} />
-
       <MaturePlantJournalDialog
         plant={selectedMaturePlant}
         onClose={() => setSelectedMaturePlant(null)}
@@ -639,8 +778,10 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
       <SettingsDialog
         open={settingsOpen}
         state={state}
+        gpuInfo={gpuInfo}
         onClose={() => setSettingsOpen(false)}
         onSaved={refreshState}
+        onReplayTutorial={() => setTutorialReplayOpen(true)}
       />
     </div>
   );

@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
-import { getDb, getProfile } from "@/lib/db";
+import { getDb, getProfile, type GraphicsQuality } from "@/lib/db";
 import { GardenMode, pickSeedPackChoices } from "@/lib/plants";
 import { buildAppState } from "@/lib/app-state";
+import { SECURITY_HEADERS } from "@/lib/security";
 
 export const runtime = "nodejs";
+
+const VALID_QUALITY = new Set<GraphicsQuality>(["auto", "low", "medium", "high", "ultra"]);
 
 export async function PATCH(req: Request) {
   try {
     const body = (await req.json()) as {
       gardenMode?: GardenMode;
-      geminiApiKey?: string | null;
+      graphicsQuality?: GraphicsQuality;
     };
 
     const db = getDb();
@@ -21,7 +24,10 @@ export async function PATCH(req: Request) {
 
     if (body.gardenMode) {
       if (!["trees", "flowers", "mixed"].includes(body.gardenMode)) {
-        return NextResponse.json({ error: "Chế độ khu vườn không hợp lệ." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Chế độ khu vườn không hợp lệ." },
+          { status: 400, headers: SECURITY_HEADERS }
+        );
       }
       nextMode = body.gardenMode;
       if (profile.pending_seed_choices_json) {
@@ -36,23 +42,29 @@ export async function PATCH(req: Request) {
       }
     }
 
-    let nextApiKey = profile.gemini_api_key;
-    if (body.geminiApiKey !== undefined) {
-      nextApiKey = body.geminiApiKey ? body.geminiApiKey.trim() : null;
+    let nextQuality: GraphicsQuality = profile.graphics_quality || "auto";
+    if (body.graphicsQuality) {
+      if (!VALID_QUALITY.has(body.graphicsQuality)) {
+        return NextResponse.json(
+          { error: "Chất lượng đồ họa 3D không hợp lệ." },
+          { status: 400, headers: SECURITY_HEADERS }
+        );
+      }
+      nextQuality = body.graphicsQuality;
     }
 
     db.prepare(
       `UPDATE profile
        SET garden_mode = ?,
            pending_seed_choices_json = ?,
-           gemini_api_key = ?,
+           graphics_quality = ?,
            updated_at = ?
        WHERE id = 1`
-    ).run(nextMode, nextChoicesJson, nextApiKey, nowIso);
+    ).run(nextMode, nextChoicesJson, nextQuality, nowIso);
 
-    return NextResponse.json({ state: buildAppState() });
+    return NextResponse.json({ state: buildAppState() }, { headers: SECURITY_HEADERS });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Không thể lưu cài đặt.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500, headers: SECURITY_HEADERS });
   }
 }

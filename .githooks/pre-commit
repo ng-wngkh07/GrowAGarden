@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+set -eu
+export PATH="/opt/homebrew/bin:$PATH"
+node scripts/security-audit.mjs

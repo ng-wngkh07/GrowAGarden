@@ -3,7 +3,15 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { resolveDbPath } from "./app-paths";
+import {
+  type CatalogCategory,
+  type CharizardBranch,
+  getCatalogItemById,
+  getCompanionStageInfo,
+} from "./catalog";
 import { GardenMode, getPlantStageInfo, getSpeciesById } from "./plants";
+
+export type GraphicsQuality = "auto" | "low" | "medium" | "high" | "ultra";
 
 interface SqliteModule {
   DatabaseSync: new (path: string) => DatabaseSync;
@@ -16,6 +24,18 @@ let cachedDbPath: string | null = null;
 
 export function getDbPath(): string {
   return resolveDbPath();
+}
+
+function ensureColumn(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
 }
 
 export function getDb(): DatabaseSync {
@@ -53,6 +73,14 @@ export function getDb(): DatabaseSync {
       total_xp INTEGER NOT NULL DEFAULT 0,
       total_minutes INTEGER NOT NULL DEFAULT 0,
       golden_fruits_earned INTEGER NOT NULL DEFAULT 0,
+      gacha_orbs INTEGER NOT NULL DEFAULT 1,
+      study_orb_milestones INTEGER NOT NULL DEFAULT 0,
+      gacha_pity_sr INTEGER NOT NULL DEFAULT 0,
+      gacha_pity_ssr INTEGER NOT NULL DEFAULT 0,
+      tutorial_completed INTEGER NOT NULL DEFAULT 0,
+      active_biome_id TEXT NOT NULL DEFAULT 'cloud-meadow',
+      graphics_quality TEXT NOT NULL DEFAULT 'auto',
+      active_companion_id TEXT,
       updated_at TEXT NOT NULL
     );
 
@@ -124,22 +152,74 @@ export function getDb(): DatabaseSync {
       preview_text TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS collection_items (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL UNIQUE,
+      category TEXT NOT NULL CHECK (category IN ('character', 'tree', 'flower', 'biome')),
+      stars INTEGER NOT NULL DEFAULT 1,
+      xp INTEGER NOT NULL DEFAULT 0,
+      xp_required INTEGER NOT NULL,
+      level INTEGER NOT NULL DEFAULT 1,
+      evolution_branch TEXT,
+      finisher_count INTEGER NOT NULL DEFAULT 0,
+      unlocked_at TEXT NOT NULL,
+      last_leveled_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS gacha_history (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      rarity TEXT NOT NULL,
+      is_duplicate INTEGER NOT NULL DEFAULT 0,
+      is_tutorial INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
+
+  // Safe migrations for pre-existing databases
+  ensureColumn(db, "profile", "gacha_orbs", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "profile", "study_orb_milestones", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "profile", "gacha_pity_sr", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "profile", "gacha_pity_ssr", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "profile", "tutorial_completed", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "profile", "active_biome_id", "TEXT NOT NULL DEFAULT 'cloud-meadow'");
+  ensureColumn(db, "profile", "graphics_quality", "TEXT NOT NULL DEFAULT 'auto'");
+  ensureColumn(db, "profile", "active_companion_id", "TEXT");
 
   const now = new Date().toISOString();
   const profileRow = db.prepare("SELECT id FROM profile WHERE id = 1").get();
   if (!profileRow) {
     db.prepare(
-      `INSERT INTO profile (id, garden_mode, updated_at) VALUES (1, 'mixed', ?)`
+      `INSERT INTO profile (id, garden_mode, gacha_orbs, tutorial_completed, active_biome_id, graphics_quality, updated_at)
+       VALUES (1, 'mixed', 1, 0, 'cloud-meadow', 'auto', ?)`
     ).run(now);
   }
 
-  const activePlant = db
-    .prepare("SELECT id FROM plants WHERE status = 'active' LIMIT 1")
+  // Ensure default biome is unlocked
+  const defaultBiome = db
+    .prepare("SELECT id FROM collection_items WHERE item_id = 'cloud-meadow'")
     .get();
+  if (!defaultBiome) {
+    db.prepare(
+      `INSERT INTO collection_items (id, item_id, category, stars, xp, xp_required, level, unlocked_at)
+       VALUES (?, 'cloud-meadow', 'biome', 1, 0, 0, 1, ?)`
+    ).run(crypto.randomUUID(), now);
+  }
+
+  const activePlant = db
+    .prepare("SELECT * FROM plants WHERE status = 'active' LIMIT 1")
+    .get() as unknown as PlantRow | undefined;
   const pendingSeed = db
-    .prepare("SELECT pending_seed_choices_json FROM profile WHERE id = 1")
-    .get() as { pending_seed_choices_json: string | null } | undefined;
+    .prepare("SELECT pending_seed_choices_json, active_companion_id, total_minutes FROM profile WHERE id = 1")
+    .get() as
+    | {
+        pending_seed_choices_json: string | null;
+        active_companion_id: string | null;
+        total_minutes: number;
+      }
+    | undefined;
 
   if (!activePlant && !pendingSeed?.pending_seed_choices_json) {
     const starter = getSpeciesById("thong-xanh");
@@ -147,6 +227,60 @@ export function getDb(): DatabaseSync {
       `INSERT INTO plants (id, species_id, status, xp, xp_required, level, planted_at)
        VALUES (?, ?, 'active', 0, ?, 1, ?)`
     ).run(crypto.randomUUID(), starter.id, starter.xpRequired, now);
+  }
+
+  // Sync existing active/mature plants into collection_items if needed
+  const existingCompanions = db
+    .prepare("SELECT item_id FROM collection_items WHERE category IN ('character', 'tree', 'flower')")
+    .all() as Array<{ item_id: string }>;
+
+  if (existingCompanions.length === 0) {
+    const allPlants = db.prepare("SELECT * FROM plants ORDER BY planted_at ASC").all() as unknown as PlantRow[];
+    for (const pl of allPlants) {
+      const catItem = getCatalogItemById(pl.species_id);
+      const exists = db
+        .prepare("SELECT id FROM collection_items WHERE item_id = ?")
+        .get(catItem.id);
+      if (!exists) {
+        db.prepare(
+          `INSERT INTO collection_items (id, item_id, category, stars, xp, xp_required, level, finisher_count, unlocked_at)
+           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`
+        ).run(
+          crypto.randomUUID(),
+          catItem.id,
+          catItem.category,
+          pl.xp,
+          catItem.xpRequired,
+          pl.level,
+          pl.status === "mature" ? 1 : 0,
+          pl.planted_at
+        );
+      }
+    }
+  }
+
+  // Ensure active_companion_id is populated if a plant is active
+  if (!pendingSeed?.active_companion_id) {
+    const currentActivePlant = db
+      .prepare("SELECT species_id FROM plants WHERE status = 'active' LIMIT 1")
+      .get() as { species_id: string } | undefined;
+    const fallbackCompanion = currentActivePlant?.species_id ?? "thong-xanh";
+    const ensureRow = db
+      .prepare("SELECT item_id FROM collection_items WHERE item_id = ?")
+      .get(fallbackCompanion);
+    if (!ensureRow) {
+      const item = getCatalogItemById(fallbackCompanion);
+      db.prepare(
+        `INSERT INTO collection_items (id, item_id, category, stars, xp, xp_required, level, unlocked_at)
+         VALUES (?, ?, ?, 1, 0, ?, 1, ?)`
+      ).run(crypto.randomUUID(), item.id, item.category, item.xpRequired, now);
+    }
+    db.prepare("UPDATE profile SET active_companion_id = ? WHERE id = 1").run(fallbackCompanion);
+  }
+
+  // If this is an existing user with prior study minutes, mark tutorial completed so it doesn't interrupt them
+  if ((pendingSeed?.total_minutes ?? 0) > 0) {
+    db.prepare("UPDATE profile SET tutorial_completed = 1 WHERE id = 1 AND tutorial_completed = 0").run();
   }
 
   cachedDb = db;
@@ -168,6 +302,14 @@ export interface ProfileRow {
   total_xp: number;
   total_minutes: number;
   golden_fruits_earned: number;
+  gacha_orbs: number;
+  study_orb_milestones: number;
+  gacha_pity_sr: number;
+  gacha_pity_ssr: number;
+  tutorial_completed: number;
+  active_biome_id: string;
+  graphics_quality: GraphicsQuality;
+  active_companion_id: string | null;
   updated_at: string;
 }
 
@@ -202,6 +344,30 @@ export interface SessionRow {
   created_at: string;
 }
 
+export interface CollectionItemRow {
+  id: string;
+  item_id: string;
+  category: CatalogCategory;
+  stars: number;
+  xp: number;
+  xp_required: number;
+  level: number;
+  evolution_branch: CharizardBranch | null;
+  finisher_count: number;
+  unlocked_at: string;
+  last_leveled_at: string | null;
+}
+
+export interface GachaHistoryRow {
+  id: string;
+  item_id: string;
+  category: CatalogCategory;
+  rarity: string;
+  is_duplicate: number;
+  is_tutorial: number;
+  created_at: string;
+}
+
 export function getProfile(db: DatabaseSync): ProfileRow {
   return db.prepare("SELECT * FROM profile WHERE id = 1").get() as unknown as ProfileRow;
 }
@@ -226,5 +392,29 @@ export function serializePlant(row: PlantRow) {
     totalMinutes: row.total_minutes,
     goldenCount: row.golden_count,
     species,
+  };
+}
+
+export function serializeCollectionItem(row: CollectionItemRow) {
+  const catalogItem = getCatalogItemById(row.item_id);
+  const stage = getCompanionStageInfo(catalogItem, row.xp, row.evolution_branch);
+  return {
+    id: row.id,
+    itemId: row.item_id,
+    category: row.category,
+    stars: row.stars,
+    xp: row.xp,
+    xpRequired: row.xp_required,
+    level: stage.level,
+    stageName: stage.stageName,
+    currentThreshold: stage.currentThreshold,
+    nextThreshold: stage.nextThreshold,
+    progressPercent: stage.progressPercent,
+    isMax: stage.isMax,
+    evolutionBranch: row.evolution_branch,
+    finisherCount: row.finisher_count,
+    unlockedAt: row.unlocked_at,
+    lastLeveledAt: row.last_leveled_at,
+    item: catalogItem,
   };
 }

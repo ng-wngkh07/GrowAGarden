@@ -1,19 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  type CollectionItemRow,
+  type GachaHistoryRow,
+  type PlantRow,
+  type SessionRow,
   getDb,
   getDbPath,
   getProfile,
-  PlantRow,
-  SessionRow,
+  serializeCollectionItem,
   serializePlant,
 } from "./db";
+import { FULL_CATALOG, getCatalogItemById, type GachaRarity } from "./catalog";
+import { MINUTES_PER_BONUS_ORB } from "./gacha-engine";
 import { getEvidenceRoot } from "./evidence-storage";
-import { getActiveOcrEngineLabel } from "./evidence-validator";
+import { getActiveOcrEngineLabel, getAiGatewayStatus } from "./evidence-validator";
 import { PLANT_CATALOG, PlantSpecies } from "./plants";
 import { computeStreakWeather, formatLocalDateKey } from "./xp-engine";
+import type { AppState } from "./types";
 
-export function buildAppState() {
+export function buildAppState(): AppState {
   const db = getDb();
   const profile = getProfile(db);
 
@@ -32,6 +38,14 @@ export function buildAppState() {
   const recentSessionRows = db
     .prepare("SELECT * FROM sessions WHERE status = 'completed' ORDER BY ended_at DESC LIMIT 15")
     .all() as unknown as SessionRow[];
+
+  const collectionRows = db
+    .prepare("SELECT * FROM collection_items ORDER BY unlocked_at DESC")
+    .all() as unknown as CollectionItemRow[];
+
+  const gachaHistoryRows = db
+    .prepare("SELECT * FROM gacha_history ORDER BY created_at DESC LIMIT 30")
+    .all() as unknown as GachaHistoryRow[];
 
   const evidenceRows = db
     .prepare(
@@ -80,15 +94,19 @@ export function buildAppState() {
     }
   }
 
-  // Also detect existing subdirectories directly in ./evidence/
   const evidenceRoot = getEvidenceRoot();
   if (fs.existsSync(evidenceRoot)) {
     for (const entry of fs.readdirSync(evidenceRoot, { withFileTypes: true })) {
       if (entry.isDirectory() && !entry.name.startsWith(".")) {
         const lower = entry.name.toLowerCase();
         if (!subjectCounts.has(lower)) {
-          const dirFiles = fs.readdirSync(path.join(evidenceRoot, entry.name)).filter((f) => !f.startsWith("."));
-          subjectCounts.set(lower, { fileCount: dirFiles.length, lastUpdated: new Date().toISOString() });
+          const dirFiles = fs
+            .readdirSync(path.join(evidenceRoot, entry.name))
+            .filter((f) => !f.startsWith("."));
+          subjectCounts.set(lower, {
+            fileCount: dirFiles.length,
+            lastUpdated: new Date().toISOString(),
+          });
         }
       }
     }
@@ -116,6 +134,12 @@ export function buildAppState() {
         };
       })()
     : null;
+
+  const collection = collectionRows.map(serializeCollectionItem);
+  const activeCompanion =
+    collection.find((c) => c.itemId === profile.active_companion_id) ??
+    collection.find((c) => c.category !== "biome") ??
+    null;
 
   let pendingSeedChoices: PlantSpecies[] = [];
   if (profile.pending_seed_choices_json) {
@@ -153,14 +177,24 @@ export function buildAppState() {
     }))
     .sort((a, b) => a.name.localeCompare(b.name, "vi"));
 
-  const maskedKey = profile.gemini_api_key
-    ? `••••${profile.gemini_api_key.slice(-4)}`
-    : null;
-
   const weatherInfo = computeStreakWeather(
     profile.last_study_date,
     formatLocalDateKey(new Date())
   );
+
+  const nextMilestoneTarget = (profile.study_orb_milestones + 1) * MINUTES_PER_BONUS_ORB;
+  const minutesToNextOrb = Math.max(0, nextMilestoneTarget - profile.total_minutes);
+
+  const gachaHistory = gachaHistoryRows.map((row) => ({
+    id: row.id,
+    itemId: row.item_id,
+    category: row.category,
+    rarity: row.rarity as GachaRarity,
+    isDuplicate: Boolean(row.is_duplicate),
+    isTutorial: Boolean(row.is_tutorial),
+    createdAt: row.created_at,
+    itemName: getCatalogItemById(row.item_id).name,
+  }));
 
   return {
     profile: {
@@ -173,13 +207,21 @@ export function buildAppState() {
       goldenPityMisses: profile.golden_pity_misses,
       pendingOverflowXp: profile.pending_overflow_xp,
       pendingSeedChoices,
-      hasGeminiApiKey: Boolean(profile.gemini_api_key?.trim()),
-      maskedGeminiKey: maskedKey,
       totalXp: profile.total_xp,
       totalMinutes: profile.total_minutes,
       goldenFruitsEarned: profile.golden_fruits_earned,
+      gachaOrbs: profile.gacha_orbs,
+      studyOrbMilestones: profile.study_orb_milestones,
+      minutesToNextOrb,
+      gachaPitySr: profile.gacha_pity_sr,
+      gachaPitySsr: profile.gacha_pity_ssr,
+      tutorialCompleted: Boolean(profile.tutorial_completed),
+      activeBiomeId: profile.active_biome_id || "cloud-meadow",
+      graphicsQuality: profile.graphics_quality || "auto",
+      activeCompanionId: profile.active_companion_id,
     },
     activePlant,
+    activeCompanion,
     activeSession: activeSessionRow
       ? {
           id: activeSessionRow.id,
@@ -194,10 +236,14 @@ export function buildAppState() {
     subjects,
     evidenceFiles: evidenceRows,
     catalog: PLANT_CATALOG,
+    collection,
+    fullCatalog: FULL_CATALOG,
+    gachaHistory,
     storage: {
       evidenceDir: evidenceRoot,
       dbPath: getDbPath(),
       ocrEngine: getActiveOcrEngineLabel(),
+      aiGatewayStatus: getAiGatewayStatus(),
       platform: process.platform,
     },
   };

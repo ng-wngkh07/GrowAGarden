@@ -1,0 +1,129 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it, expect } from "vitest";
+import {
+  ANIME_CHARACTERS,
+  BIOME_CATALOG,
+  getCatalogItemById,
+  getCompanionStageInfo,
+} from "@/lib/catalog";
+import {
+  GACHA_PITY_SR_LIMIT,
+  GACHA_PITY_SSR_HARD,
+  calculateStudyHourOrbs,
+  rollGacha,
+} from "@/lib/gacha-engine";
+import { PLANT_CATALOG } from "@/lib/plants";
+
+describe("gacha-engine & anime catalog", () => {
+  it("always guarantees starter tree on tutorial pull", () => {
+    const out = rollGacha({
+      isTutorial: true,
+      ownedIds: ["cloud-meadow"],
+      pitySr: 0,
+      pitySsr: 0,
+      rng: () => 0.99,
+    });
+    expect(out.item.id).toBe("thong-xanh");
+    expect(out.item.category).toBe("tree");
+    expect(out.isNew).toBe(true);
+  });
+
+  it("enforces SR hard pity at 5 and SSR hard pity at 20", () => {
+    const srPity = rollGacha({
+      isTutorial: false,
+      ownedIds: ["cloud-meadow", "thong-xanh"],
+      pitySr: GACHA_PITY_SR_LIMIT - 1,
+      pitySsr: 2,
+      rng: () => 0.99,
+    });
+    expect(["SR", "SSR"]).toContain(srPity.rarity);
+    expect(srPity.nextPitySr).toBe(0);
+
+    const ssrPity = rollGacha({
+      isTutorial: false,
+      ownedIds: ["cloud-meadow", "thong-xanh"],
+      pitySr: 1,
+      pitySsr: GACHA_PITY_SSR_HARD - 1,
+      rng: () => 0.99,
+    });
+    expect(ssrPity.rarity).toBe("SSR");
+    expect(ssrPity.nextPitySsr).toBe(0);
+  });
+
+  it("awards 1 bonus Gacha Orb per 5 hours (300 minutes) of study", () => {
+    expect(calculateStudyHourOrbs(299, 0)).toEqual({ earnedOrbs: 0, nextMilestones: 0 });
+    expect(calculateStudyHourOrbs(300, 0)).toEqual({ earnedOrbs: 1, nextMilestones: 1 });
+    expect(calculateStudyHourOrbs(650, 1)).toEqual({ earnedOrbs: 1, nextMilestones: 2 });
+    expect(calculateStudyHourOrbs(905, 1)).toEqual({ earnedOrbs: 2, nextMilestones: 3 });
+  });
+
+  it("includes all 10 articulated anime characters, 5 stages each, and Charizard Lv5 branches", () => {
+    const ids = new Set(ANIME_CHARACTERS.map((c) => c.id));
+    for (const required of [
+      "goku",
+      "luffy",
+      "doraemon",
+      "pikachu",
+      "charizard",
+      "ichigo",
+      "asta",
+      "naruto",
+      "gojo",
+      "tanjiro",
+    ]) {
+      expect(ids.has(required)).toBe(true);
+      const item = getCatalogItemById(required);
+      expect(item.stages).toHaveLength(5);
+      expect(item.finisherName).toBeTruthy();
+    }
+
+    const goku = getCatalogItemById("goku");
+    expect(goku.stages.map((s) => s.name)).toEqual([
+      "Super Saiyan 1",
+      "Super Saiyan 3",
+      "Super Saiyan God",
+      "Super Saiyan Blue",
+      "Ultra Instinct",
+    ]);
+
+    const charizard = getCatalogItemById("charizard");
+    expect(charizard.hasLevel5Branch).toBe(true);
+    expect(charizard.level5Branches?.map((b) => b.id)).toEqual([
+      "mega-x",
+      "mega-y",
+      "gigantamax",
+    ]);
+    const megaXStage = getCompanionStageInfo(charizard, charizard.xpRequired, "mega-x");
+    expect(megaXStage.level).toBe(5);
+    expect(megaXStage.stageName).toBe("Mega Charizard X");
+
+    expect(BIOME_CATALOG.length).toBe(5);
+  });
+
+  it("uses only valid @dgreenheck/ez-tree presets for every ez-tree species", () => {
+    const presetsFile = path.join(
+      process.cwd(),
+      "node_modules",
+      "@dgreenheck",
+      "ez-tree",
+      "src",
+      "lib",
+      "presets",
+      "index.js"
+    );
+    const source = fs.readFileSync(presetsFile, "utf8");
+    const validPresets = new Set<string>();
+    const keyRegex = /'([^']+)':/g;
+    for (const match of source.matchAll(keyRegex)) {
+      validPresets.add(match[1]);
+    }
+    expect(validPresets.size).toBeGreaterThan(10);
+
+    for (const species of PLANT_CATALOG) {
+      if (species.modelSource.engine === "ez-tree") {
+        expect(validPresets.has(species.modelSource.preset)).toBe(true);
+      }
+    }
+  });
+});

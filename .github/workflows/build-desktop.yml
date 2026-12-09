@@ -53,8 +53,11 @@ jobs:
       - name: Build offline OCR assets & native helper
         run: npm run build:ocr
 
-      - name: Run unit and OCR tests
+      - name: Run unit, OCR, and AI security tests
         run: npm test
+
+      - name: Run zero-leak security audit
+        run: npm run security:audit
 
       - name: Package desktop installer
         run: ${{ matrix.dist_cmd }}

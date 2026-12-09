@@ -1,6 +1,15 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { getDb, getProfile, PlantRow, SessionRow, serializePlant } from "@/lib/db";
+import {
+  getDb,
+  getProfile,
+  PlantRow,
+  SessionRow,
+  serializePlant,
+  type CollectionItemRow,
+} from "@/lib/db";
+import { getCatalogItemById, getCompanionStageInfo } from "@/lib/catalog";
+import { calculateStudyHourOrbs } from "@/lib/gacha-engine";
 import {
   commitStagedFileToEvidence,
   normalizeSubjectFolder,
@@ -14,6 +23,7 @@ import {
   MIN_SESSION_MINUTES,
 } from "@/lib/xp-engine";
 import { buildAppState } from "@/lib/app-state";
+import type { FinisherEvent } from "@/lib/types";
 
 export const runtime = "nodejs";
 
@@ -298,6 +308,60 @@ export async function POST(
 
       let pendingOverflow = profile.pending_overflow_xp;
       let pendingSeedJson = profile.pending_seed_choices_json;
+      let orbsFromLevelMax = 0;
+      let finisherEvent: FinisherEvent | null = null;
+
+      // Apply XP & Level progression to active collection companion (character, tree, or flower)
+      const activeCompanionRow = profile.active_companion_id
+        ? (db
+            .prepare("SELECT * FROM collection_items WHERE item_id = ?")
+            .get(profile.active_companion_id) as unknown as CollectionItemRow | undefined)
+        : undefined;
+
+      if (activeCompanionRow && activeCompanionRow.category !== "biome") {
+        const companionDef = getCatalogItemById(activeCompanionRow.item_id);
+        const resonanceBonus = 1 + Math.max(0, activeCompanionRow.stars - 1) * 0.05;
+        const companionXpEarned = Math.round(rewards.totalXp * resonanceBonus);
+        const wasBelowMax = activeCompanionRow.xp < activeCompanionRow.xp_required;
+        const nextCompXp = Math.min(
+          activeCompanionRow.xp_required,
+          activeCompanionRow.xp + companionXpEarned
+        );
+        const compStage = getCompanionStageInfo(
+          companionDef,
+          nextCompXp,
+          activeCompanionRow.evolution_branch
+        );
+        const hitMaxNow = wasBelowMax && nextCompXp >= activeCompanionRow.xp_required;
+        if (hitMaxNow) {
+          orbsFromLevelMax = 1;
+          finisherEvent = {
+            itemId: activeCompanionRow.item_id,
+            category: activeCompanionRow.category,
+            name: companionDef.name,
+            finisherName: companionDef.finisherName || "Bừng Sáng Cấp Tối Đa",
+            evolutionBranch: activeCompanionRow.evolution_branch,
+            needsBranchChoice: Boolean(
+              companionDef.hasLevel5Branch && !activeCompanionRow.evolution_branch
+            ),
+          };
+        }
+
+        db.prepare(
+          `UPDATE collection_items
+           SET xp = ?,
+               level = ?,
+               finisher_count = finisher_count + ?,
+               last_leveled_at = ?
+           WHERE item_id = ?`
+        ).run(
+          nextCompXp,
+          compStage.level,
+          hitMaxNow ? 1 : 0,
+          nowIso,
+          activeCompanionRow.item_id
+        );
+      }
 
       if (activePlant) {
         const applied = applyXpToPlant(activePlant.species_id, activePlant.xp, rewards.totalXp);
@@ -329,6 +393,11 @@ export async function POST(
           pendingOverflow = profile.pending_overflow_xp + applied.overflowXp;
           pendingSeedJson = JSON.stringify(choices);
 
+          // If the active companion was a character (not this plant), still award orb when plant matures!
+          if (!activeCompanionRow || activeCompanionRow.item_id !== activePlant.species_id) {
+            if (orbsFromLevelMax === 0) orbsFromLevelMax = 1;
+          }
+
           plantUpdate = {
             reachedMax: true,
             overflowXp: applied.overflowXp,
@@ -357,6 +426,13 @@ export async function POST(
         pendingOverflow = profile.pending_overflow_xp + rewards.totalXp;
       }
 
+      const hourMilestone = calculateStudyHourOrbs(
+        profile.total_minutes + effectiveMinutes,
+        profile.study_orb_milestones
+      );
+      const orbsFromStudyHours = hourMilestone.earnedOrbs;
+      const totalOrbsEarned = orbsFromLevelMax + orbsFromStudyHours;
+
       db.prepare(
         `UPDATE profile
          SET streak_days = ?,
@@ -369,6 +445,8 @@ export async function POST(
              total_xp = total_xp + ?,
              total_minutes = total_minutes + ?,
              golden_fruits_earned = golden_fruits_earned + ?,
+             gacha_orbs = gacha_orbs + ?,
+             study_orb_milestones = ?,
              updated_at = ?
          WHERE id = 1`
       ).run(
@@ -382,6 +460,8 @@ export async function POST(
         rewards.totalXp,
         effectiveMinutes,
         rewards.goldenTriggered ? 1 : 0,
+        totalOrbsEarned,
+        hourMilestone.nextMilestones,
         nowIso
       );
 
@@ -392,6 +472,10 @@ export async function POST(
         ok: true,
         belowMinimumMinutes: effectiveMinutes < MIN_SESSION_MINUTES,
         rewards,
+        orbsEarned: totalOrbsEarned,
+        orbsFromLevelMax,
+        orbsFromStudyHours,
+        finisherEvent,
         savedFiles,
         plantUpdate,
         state,

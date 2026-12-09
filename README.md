@@ -1,50 +1,38 @@
 # Cloud Garden (GrowAGarden)
 
-Ứng dụng học tập 3D **local-first** chạy độc lập trên **macOS** và **Windows**, đóng gói thành 1 ứng dụng desktop duy nhất bằng **Electron + Next.js Standalone**.
+Ứng dụng học tập 3D **local-first** với cơ chế **Gacha Triệu Hồi & Tiến Hóa 5 Cấp 3D**, chạy độc lập trên **macOS** và **Windows**, đóng gói thành 1 ứng dụng desktop (**Electron + Next.js Standalone**).
 
-## Kiến trúc lưu trữ riêng tư & độc lập trên từng máy
+## Tính năng nổi bật
 
-- **Không có máy chủ trung tâm**: Toàn bộ dữ liệu học tập, cơ sở dữ liệu SQLite và file tài liệu người dùng tải lên đều chỉ xử lý và lưu trữ **cục bộ trên máy người dùng**.
-- **Tách biệt hoàn toàn khỏi mã nguồn Git**: Các thư mục `data/`, `evidence/`, `.evidence-staging/`, `dist-desktop/`, `ocr-data/` được loại trừ trong `.gitignore` nên tài liệu cá nhân không bao giờ bị đưa vào mã nguồn hay gói cài đặt.
-- **Mỗi máy / mỗi tài khoản OS có kho lưu trữ độc lập** (theo chuẩn `app.getPath("userData")` của Electron):
+- **Đồ họa 3D thích ứng phần cứng GPU**: Tự động đo năng lực GPU (`low` / `medium` / `high` / `ultra`) hoặc tùy chỉnh trong Cài đặt; hỗ trợ Post-Processing `UnrealBloomPass`, đổ bóng tới 4K, cỏ instanced GPU, Mặt Trời 3D buổi sáng, Mặt Trăng 3D có bề mặt hố va chạm buổi tối, và hiệu ứng chuyển cảnh **mây đen kéo phủ bầu trời + mưa + tia sét phân nhánh 3D** khi vắng mặt/mất chuỗi.
+- **10 Nhân vật Anime 3D đầy đủ 5 cấp + Chiêu thức trả thưởng 3D**:
+  - **Son Goku** (SSJ1 → SSJ3 → SSJ God → SSJ Blue → Ultra Instinct · *Kamehameha 3D*)
+  - **Luffy** (Gear 1 → Gear 5 Nika · *Bajrang Gun 3D*)
+  - **Doraemon** (Chong chóng tre → Vòng bảo bối Tương lai · *Đại Bác Không Khí & Cánh Cửa Thần Kỳ 3D*)
+  - **Pikachu** (Pichu → Gigantamax Pikachu · *Điện 100kV 3D*)
+  - **Charizard** (Charmander lửa nhỏ → Charmander cấp 2 lửa đuôi to → Charmeleon → Charizard → Chọn nhánh **Mega X / Mega Y / Gigantamax**)
+  - **Ichigo** (*Getsuga Tenshō 3D*), **Asta** (*Black Meteorite 3D*), **Naruto** (*Rasenshuriken 3D*), **Gojo Satoru** (*Hollow Purple 3D*), **Tanjiro** (*Hỏa Thần Thần Lạc 3D*)
+- **Mở rộng Cây 3D, Hoa PBR 3D & 5 Cảnh quan 3D** (*Thảo Nguyên Mây*, *Đồi Anh Đào Đền Cổ*, *Đảo Trời Cổ Ngữ*, *Thung Lũng Cực Quang*, *Hẻm Núi Thác Vàng*).
+- **Hệ thống Gacha, Quả Cầu & Hướng dẫn Tân Thủ**: Lần đầu truy cập tặng 1 lượt Gacha miễn phí luôn mở khóa cây khởi đầu; nhận Quả Cầu khi đạt Cấp 5 tối đa và thưởng thêm **+1 Quả Cầu mỗi 5 giờ học**; bộ sưu tập hiển thị bóng đen 3D tư thế sẵn sàng + biểu tượng khóa cho vật phẩm chưa sở hữu.
+
+## Bảo mật API Key & Lưu trữ cục bộ độc lập
+
+- **Không nhúng API key vào app / frontend / Git**: Mọi script kiểm tra (`npm run security:audit`, `gitleaks`, `.githooks/pre-commit`, `.githooks/pre-push`) chặn tuyệt đối mọi secret trước khi commit/push/build.
+- **Dữ liệu người dùng độc lập hoàn toàn trên từng máy**:
   - **macOS**: `~/Library/Application Support/Cloud Garden/`
-    - `data/cloud-garden.db` (SQLite)
-    - `evidence/` (thư mục tài liệu theo môn học)
-    - `staging/` & `logs/`
   - **Windows**: `%APPDATA%\Cloud Garden\`
-    - `data\cloud-garden.db`
-    - `evidence\`
-    - `staging\` & `logs\`
-- **Server nội bộ cục bộ**: Ứng dụng chỉ lắng nghe trên `127.0.0.1` với port trống ngẫu nhiên khi chạy và tự tắt khi đóng cửa sổ ứng dụng.
-- **Kiểm duyệt tài liệu 100% offline**:
-  - **macOS**: Apple Vision + PDFKit (kèm lớp đọc nhanh `.txt`, `.md`, `.docx`).
-  - **Windows**: `pdf-parse` + `tesseract.js` (`vie` + `eng` đóng gói sẵn offline) + `@napi-rs/canvas`.
-  - Lớp **Gemini Vision Fallback** trong Cài đặt là **tùy chọn** và tắt hoàn toàn mặc định nếu người dùng không tự nhập API key.
+- **Stateless AI Gateway bảo mật (tùy chọn)**:
+  - Trên máy chủ cá nhân của bạn: `CLOUD_GARDEN_GEMINI_API_KEY=... node gateway/server.mjs`
+  - Hoặc deploy 24/7 lên Cloudflare Workers bằng `gateway/cloudflare-worker.mjs` (đặt secret bằng `npx wrangler secret put GEMINI_API_KEY`).
+  - App luôn ưu tiên gọi AI Gateway (`CLOUD_GARDEN_AI_GATEWAY_URL`) khi có cấu hình; nếu mất mạng hoặc chạm rate-limit/429/503 sẽ **tự động fallback sang OCR offline** (Apple Vision trên macOS, Tesseract + PDF.js trên Windows).
+- **Phòng thủ DDoS & Injection**: Kiểm tra magic bytes file, giới hạn kích thước byte trước khi parse (`413`), rate-limit sliding window (`429`), concurrency cap (`503`), origin check (`403`), schema validation nghiêm ngặt (`400`), header `x-goog-api-key` (không đưa key lên URL) và prompt-injection guard.
 
-## Phát triển cục bộ
-
-Yêu cầu Node.js `>= 22.5` (khuyến nghị Node 24 LTS có `node:sqlite`).
+## Phát triển & Đóng gói
 
 ```bash
 npm install
 npm run build:ocr
 npm test
-npm run dev
+npm run security:audit
+npm run dist:mac   # hoặc npm run dist:win trên Windows
 ```
-
-## Đóng gói ứng dụng Desktop (.dmg / .exe)
-
-```bash
-# Đóng gói cho macOS (.dmg và .zip trong dist-desktop/)
-npm run dist:mac
-
-# Đóng gói cho Windows (.exe NSIS installer & portable trong dist-desktop/)
-npm run dist:win
-```
-
-## Build tự động trên GitHub Actions & Releases
-
-Workflow `.github/workflows/build-desktop.yml` tự động:
-1. Chạy `npm run build:ocr` và `npm test` trên cả `macos-latest` và `windows-latest`.
-2. Đóng gói file cài đặt `.dmg`/`.zip` (macOS) và `.exe` (Windows) dưới dạng Artifacts.
-3. Khi đẩy tag dạng `v*` (ví dụ `git tag v0.1.0 && git push origin v0.1.0`), tự động phát hành bản cài đặt lên mục **Releases** của repository.

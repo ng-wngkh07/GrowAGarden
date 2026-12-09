@@ -84,9 +84,28 @@ export async function POST(req: Request) {
         `UPDATE profile
          SET pending_overflow_xp = 0,
              pending_seed_choices_json = NULL,
+             active_companion_id = ?,
              updated_at = ?
          WHERE id = 1`
-      ).run(nowIso);
+      ).run(species.id, nowIso);
+    }
+
+    const existsInCollection = db
+      .prepare("SELECT id FROM collection_items WHERE item_id = ?")
+      .get(species.id);
+    if (!existsInCollection) {
+      db.prepare(
+        `INSERT INTO collection_items (id, item_id, category, stars, xp, xp_required, level, unlocked_at)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?)`
+      ).run(
+        crypto.randomUUID(),
+        species.id,
+        species.kind === "flower" ? "flower" : "tree",
+        applied.newXp,
+        species.xpRequired,
+        applied.level,
+        nowIso
+      );
     }
 
     const createdRow = db

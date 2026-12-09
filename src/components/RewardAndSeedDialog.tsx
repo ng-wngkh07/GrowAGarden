@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Sparkles, CheckCircle2, FolderCheck, Sprout, X } from "lucide-react";
+import { Sparkles, CheckCircle2, FolderCheck, Sprout, X, Orbit } from "lucide-react";
 import type { PlantSpecies } from "@/lib/plants";
-import type { SessionCompleteResponse } from "@/lib/types";
-import { PlantArtwork } from "./PlantArtwork";
+import type { FinisherEvent, SessionCompleteResponse } from "@/lib/types";
+import { Preview3DStage } from "./Preview3DStage";
 
 interface RewardAndSeedDialogProps {
   open: boolean;
@@ -13,6 +13,8 @@ interface RewardAndSeedDialogProps {
   pendingOverflowXp: number;
   onClose: () => void;
   onSeedPlanted: () => Promise<void>;
+  onOpenGacha: () => void;
+  onPlayFinisher: (event: FinisherEvent) => void;
 }
 
 export function RewardAndSeedDialog({
@@ -22,6 +24,8 @@ export function RewardAndSeedDialog({
   pendingOverflowXp,
   onClose,
   onSeedPlanted,
+  onOpenGacha,
+  onPlayFinisher,
 }: RewardAndSeedDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [plantingId, setPlantingId] = useState<string | null>(null);
@@ -62,13 +66,14 @@ export function RewardAndSeedDialog({
 
   const rewards = completionResult?.rewards;
   const mustPickSeed = pendingSeedChoices.length > 0;
+  const orbsEarned = completionResult?.orbsEarned ?? 0;
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="reward-dialog-title"
       onCancel={() => onClose()}
-      className="w-[min(700px,calc(100vw-2rem))]"
+      className="w-[min(740px,calc(100vw-2rem))]"
     >
       <div className="flex flex-col">
         <div className="flex items-start justify-between gap-4 border-b border-[#D4E0D8] bg-[#F3F6F3] px-6 py-5">
@@ -98,7 +103,7 @@ export function RewardAndSeedDialog({
           </button>
         </div>
 
-        <div className="space-y-6 p-6">
+        <div className="max-h-[75dvh] space-y-5 overflow-y-auto p-6">
           {errorMsg && (
             <div
               role="alert"
@@ -110,6 +115,51 @@ export function RewardAndSeedDialog({
 
           {completionResult && rewards && (
             <>
+              {orbsEarned > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#38BDF8] bg-gradient-to-r from-[#E0F2FE] to-[#EDE9FE] p-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-white">
+                      <Orbit className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <div className="font-bold text-[#0C4A6E]">
+                        Nhận +{orbsEarned} Quả Cầu Tri Thức Gacha!
+                      </div>
+                      <p className="text-xs text-[#0369A1]">
+                        {completionResult.orbsFromLevelMax > 0 && "Đạt cấp 5 tối đa (+1 cầu) "}
+                        {completionResult.orbsFromStudyHours > 0 &&
+                          `Mốc tích lũy 5 giờ học (+${completionResult.orbsFromStudyHours} cầu)`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    {completionResult.finisherEvent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ev = completionResult.finisherEvent!;
+                          onClose();
+                          onPlayFinisher(ev);
+                        }}
+                        className="min-h-[38px] rounded-xl bg-[#EA580C] px-3.5 text-xs font-bold text-white"
+                      >
+                        Xem chiêu thức 3D
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenGacha();
+                      }}
+                      className="min-h-[38px] rounded-xl bg-[#0284C7] px-3.5 text-xs font-bold text-white"
+                    >
+                      Quay Gacha ngay
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {rewards.goldenTriggered && (
                 <div className="flex items-center gap-3 rounded-2xl border border-[#F5B731] bg-[#FEF5DF] p-4">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F5B731] text-white">
@@ -153,7 +203,7 @@ export function RewardAndSeedDialog({
               <div>
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#15251D]">
                   <FolderCheck className="h-4 w-4 text-[#1E6B45]" aria-hidden="true" />
-                  Bằng chứng đã lưu vào thư mục evidence/
+                  Bằng chứng đã lưu cục bộ trên máy này
                 </h3>
                 <ul className="mt-2 space-y-1.5">
                   {completionResult.savedFiles.map((f) => (
@@ -179,7 +229,7 @@ export function RewardAndSeedDialog({
               <div className="flex items-center gap-2">
                 <Sprout className="h-5 w-5 text-[#1E6B45]" aria-hidden="true" />
                 <h3 className="font-serif-botanical text-lg font-semibold text-[#15251D]">
-                  Cây đã đạt cấp tối đa — Chọn 1 hạt giống tiếp theo
+                  Cây đã đạt cấp tối đa — Chọn 1 hạt giống 3D tiếp theo
                 </h3>
               </div>
               {pendingOverflowXp > 0 && (
@@ -196,12 +246,12 @@ export function RewardAndSeedDialog({
                     onClick={() => handlePlantSeed(species.id)}
                     className="flex flex-col items-center rounded-2xl border border-[#D4E0D8] bg-white p-4 text-center transition hover:border-[#1E6B45] hover:shadow-sm"
                   >
-                    <PlantArtwork species={species} level={5} size={105} />
+                    <Preview3DStage itemId={species.id} level={5} size={115} />
                     <div className="mt-2 font-serif-botanical text-base font-semibold text-[#15251D]">
                       {species.name}
                     </div>
                     <div className="mt-0.5 text-xs text-[#475D51]">
-                      {species.kind === "flower" ? "Hoa" : "Cây"} · {species.xpRequired} XP
+                      {species.kind === "flower" ? "Hoa 3D" : "Cây 3D"} · {species.xpRequired} XP
                     </div>
                     <span className="mt-3 inline-flex min-h-[36px] items-center rounded-xl bg-[#1E6B45] px-3 py-1.5 text-xs font-semibold text-white">
                       {plantingId === species.id ? "Đang gieo..." : "Trồng giống này"}
