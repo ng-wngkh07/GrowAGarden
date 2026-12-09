@@ -14,6 +14,7 @@ import {
   rollGacha,
 } from "@/lib/gacha-engine";
 import { PLANT_CATALOG } from "@/lib/plants";
+import { resolveCharacterGlb } from "@/lib/scene3d/animeCharacterFactory";
 
 describe("gacha-engine & anime catalog", () => {
   it("always guarantees starter tree on tutorial pull", () => {
@@ -123,6 +124,31 @@ describe("gacha-engine & anime catalog", () => {
     for (const species of PLANT_CATALOG) {
       if (species.modelSource.engine === "ez-tree") {
         expect(validPresets.has(species.modelSource.preset)).toBe(true);
+      }
+    }
+  });
+
+  it("bundles offline Draco decoders and valid GLB files for all 10 anime characters & stages", () => {
+    const dracoDir = path.join(process.cwd(), "public", "draco");
+    for (const file of ["draco_decoder.js", "draco_decoder.wasm", "draco_wasm_wrapper.js"]) {
+      const p = path.join(dracoDir, file);
+      expect(fs.existsSync(p)).toBe(true);
+      expect(fs.statSync(p).size).toBeGreaterThan(10_000);
+    }
+
+    for (const char of ANIME_CHARACTERS) {
+      for (const lv of [1, 2, 3, 4, 5]) {
+        const branches =
+          char.id === "charizard" && lv === 5
+            ? (["mega-x", "mega-y", "gigantamax"] as const)
+            : ([null] as const);
+        for (const branch of branches) {
+          const spec = resolveCharacterGlb(char.id, lv, branch);
+          const absGlb = path.join(process.cwd(), "public", spec.url.replace(/^\//, ""));
+          expect(fs.existsSync(absGlb), `Missing GLB ${absGlb}`).toBe(true);
+          const head = fs.readFileSync(absGlb).subarray(0, 4).toString("ascii");
+          expect(head).toBe("glTF");
+        }
       }
     }
   });

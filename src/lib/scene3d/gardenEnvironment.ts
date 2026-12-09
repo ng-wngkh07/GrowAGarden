@@ -794,6 +794,33 @@ export function createGardenEnvironment(
     }
   }
 
+  function recolorTerrain(cSoilHex: string, cMeadowHex: string, cLushHex: string, cHillHex: string) {
+    const colAttr = terrainGeo.attributes.color as THREE.BufferAttribute;
+    const sC = new THREE.Color(cSoilHex);
+    const mC = new THREE.Color(cMeadowHex);
+    const lC = new THREE.Color(cLushHex);
+    const hC = new THREE.Color(cHillHex);
+    const cTmp = new THREE.Color();
+
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      const y = posAttr.getY(i);
+      const dist = Math.hypot(x, z);
+      if (dist < 1.9) {
+        cTmp.copy(sC);
+      } else if (dist < 12) {
+        const n = (Math.sin(x * 0.45) + Math.cos(z * 0.45)) * 0.25 + 0.5;
+        cTmp.copy(mC).lerp(lC, n);
+      } else {
+        const hBlend = Math.min(1, Math.max(0, y / 4.5));
+        cTmp.copy(lC).lerp(hC, hBlend);
+      }
+      colAttr.setXYZ(i, cTmp.r, cTmp.g, cTmp.b);
+    }
+    colAttr.needsUpdate = true;
+  }
+
   function applyBiome(biomeId: string) {
     if (currentBiomeId === biomeId) return;
     currentBiomeId = biomeId;
@@ -803,9 +830,11 @@ export function createGardenEnvironment(
     terrainMat.color.set("#FFFFFF");
     pondMat.color.set("#3F7F99");
     grassMat.color.set("#5BA84D");
+    recolorTerrain("#5D432E", "#5A9B50", "#447D42", "#366939");
 
     if (biomeId === "sakura-shrine") {
-      terrainMat.color.set("#F7E6EC");
+      terrainMat.color.set("#FFFFFF");
+      recolorTerrain("#6E4F4B", "#6AA85E", "#568B4F", "#477544");
       grassMat.color.set("#77B07C");
       pondMat.color.set("#5A93AE");
 
@@ -862,6 +891,7 @@ export function createGardenEnvironment(
         pGeo.attributes.position.needsUpdate = true;
       };
     } else if (biomeId === "sky-island") {
+      recolorTerrain("#64748B", "#64B379", "#4D9468", "#3F7C5D");
       grassMat.color.set("#4FB585");
       pondMat.color.set("#38BDF8");
 
@@ -897,8 +927,9 @@ export function createGardenEnvironment(
         });
       };
     } else if (biomeId === "aurora-snow") {
-      terrainMat.color.set("#E2F1FF");
-      grassMat.color.set("#93C5FD");
+      terrainMat.color.set("#FFFFFF");
+      recolorTerrain("#8FA4B8", "#E6F2FD", "#D1E5F8", "#B6D2F0");
+      grassMat.color.set("#BAE6FD");
       pondMat.color.set("#A5F3FC");
 
       const crystalMat = new THREE.MeshPhysicalMaterial({
@@ -957,7 +988,8 @@ export function createGardenEnvironment(
         auroraUniforms.uTime.value = elapsed;
       };
     } else if (biomeId === "sunset-canyon") {
-      terrainMat.color.set("#F4C095");
+      terrainMat.color.set("#FFFFFF");
+      recolorTerrain("#7C3A1D", "#D9824C", "#B85A2F", "#92401E");
       grassMat.color.set("#D97706");
       pondMat.color.set("#0EA5E9");
 

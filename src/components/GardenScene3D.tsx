@@ -156,6 +156,8 @@ export function GardenScene3D({
   }, [activeCompanion, activePlant, maturePlants, goldenChancePct, forceSilhouette]);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
   const envHandleRef = useRef<GardenEnvironmentHandle | null>(null);
   const rigsRef = useRef<RealisticPlantRig[]>([]);
   const heroCharRigRef = useRef<AnimeCharacterRig | null>(null);
@@ -200,8 +202,10 @@ export function GardenScene3D({
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 165);
     camera.position.copy(cameraTargetGoals.current.camPos);
+    cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    controlsRef.current = controls;
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.enablePan = false;
@@ -322,18 +326,23 @@ export function GardenScene3D({
       const reduceMotion = reducedMotionQuery.matches;
 
       if (finisherRef.current) {
+        controls.enabled = false;
         const keepGoing = finisherRef.current.update(dt, camera, controls.target);
         if (!keepGoing) {
           finisherRef.current.dispose();
           finisherRef.current = null;
+          controls.enabled = true;
           cameraTargetGoals.current.dirty = true;
           onFinisherFinishedRef.current();
         }
-      } else if (cameraTargetGoals.current.dirty) {
-        camera.position.lerp(cameraTargetGoals.current.camPos, 0.08);
-        controls.target.lerp(cameraTargetGoals.current.targetPos, 0.08);
-        if (camera.position.distanceTo(cameraTargetGoals.current.camPos) < 0.05) {
-          cameraTargetGoals.current.dirty = false;
+      } else {
+        controls.enabled = true;
+        if (cameraTargetGoals.current.dirty) {
+          camera.position.lerp(cameraTargetGoals.current.camPos, 0.08);
+          controls.target.lerp(cameraTargetGoals.current.targetPos, 0.08);
+          if (camera.position.distanceTo(cameraTargetGoals.current.camPos) < 0.05) {
+            cameraTargetGoals.current.dirty = false;
+          }
         }
       }
 
@@ -382,6 +391,8 @@ export function GardenScene3D({
       envHandle.dispose();
       envHandleRef.current = null;
       composer?.dispose();
+      cameraRef.current = null;
+      controlsRef.current = null;
       sceneRef.current = null;
       renderer.dispose();
     };
@@ -476,10 +487,14 @@ export function GardenScene3D({
   // Trigger 3D Zoom Finisher Cutscene
   useEffect(() => {
     const scene = sceneRef.current;
-    if (!scene || !finisherSignal) return;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!scene || !camera || !controls || !finisherSignal) return;
     finisherRef.current?.dispose();
     finisherRef.current = createFinisherCutscene({
       scene,
+      camera,
+      initialTarget: controls.target,
       itemId: finisherSignal.event.itemId,
       evolutionBranch: finisherSignal.event.evolutionBranch,
       characterRig: heroCharRigRef.current,

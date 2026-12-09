@@ -134,6 +134,7 @@ export async function renderCatalogThumbnail(options: {
       silhouette,
       evolutionBranch,
     });
+    await rig.ready;
     rig.update(0.4, 0.016);
     subject = rig.root;
     cleanup = () => rig.dispose();
@@ -152,13 +153,8 @@ export async function renderCatalogThumbnail(options: {
     const rig = createPlantRig(item.plantSpecies, level, {
       targetMaxHeight: 2.2,
       useLod: true,
+      silhouette,
     });
-    if (silhouette) {
-      const silMat = new THREE.MeshStandardMaterial({ color: "#090E0C", roughness: 0.8 });
-      rig.root.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.material = silMat;
-      });
-    }
     subject = rig.root;
     cleanup = () => rig.dispose();
   } else {
