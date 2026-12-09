@@ -13,7 +13,12 @@ import {
   FileText,
   Sparkles,
 } from "lucide-react";
-import type { SessionCompleteResponse, SubjectSummary } from "@/lib/types";
+import type { XpAllocationMode } from "@/lib/db";
+import type {
+  SerializedCollectionItem,
+  SessionCompleteResponse,
+  SubjectSummary,
+} from "@/lib/types";
 
 interface StagedFileDraft {
   stagedId: string;
@@ -37,6 +42,9 @@ interface EvidenceSubmitDialogProps {
   sessionId: string | null;
   sessionStartedAt: string | null;
   existingSubjects: SubjectSummary[];
+  collection: SerializedCollectionItem[];
+  activeCompanionId: string | null;
+  defaultXpAllocationMode: XpAllocationMode;
   onClose: () => void;
   onCompleted: (result: SessionCompleteResponse) => void;
 }
@@ -86,12 +94,18 @@ export function EvidenceSubmitDialog({
   sessionId,
   sessionStartedAt,
   existingSubjects,
+  collection,
+  activeCompanionId,
+  defaultXpAllocationMode,
   onClose,
   onCompleted,
 }: EvidenceSubmitDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const subjectInputRef = useRef<HTMLInputElement>(null);
+
+  const allocatableItems = collection.filter((item) => item.category !== "biome");
+  const nonMaxItems = allocatableItems.filter((item) => !item.isMax);
 
   const [subjectName, setSubjectName] = useState("");
   const [topic, setTopic] = useState("");
@@ -105,6 +119,20 @@ export function EvidenceSubmitDialog({
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [adjustedEndTime, setAdjustedEndTime] = useState<string>("");
+  const [xpAllocationMode, setXpAllocationMode] = useState<XpAllocationMode>(
+    defaultXpAllocationMode
+  );
+  const [targetCompanionId, setTargetCompanionId] = useState<string>(
+    activeCompanionId ?? allocatableItems[0]?.itemId ?? ""
+  );
+
+  useEffect(() => {
+    if (open) {
+      setXpAllocationMode(defaultXpAllocationMode);
+      setTargetCompanionId(activeCompanionId ?? allocatableItems[0]?.itemId ?? "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultXpAllocationMode, activeCompanionId]);
 
   const isLongSession = sessionStartedAt
     ? Date.now() - new Date(sessionStartedAt).getTime() >= 480 * 60_000
@@ -273,6 +301,8 @@ export function EvidenceSubmitDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           adjustedEndedAt,
+          xpAllocationMode,
+          targetCompanionId: xpAllocationMode === "focus" ? targetCompanionId : undefined,
           subjects: payloadSubjects.map((s) => ({
             subjectName: s.subjectName,
             topic: s.topic,
@@ -601,6 +631,72 @@ export function EvidenceSubmitDialog({
                 Thêm môn này vào danh sách
               </button>
             </div>
+
+            {allocatableItems.length > 0 && (
+              <div className="space-y-3 rounded-2xl border border-[#D4E0D8] bg-[#F8FAF8] p-4">
+                <div className="text-xs font-bold text-[#15251D]">
+                  Phân bổ XP nhận được sau buổi học
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setXpAllocationMode("focus")}
+                    className={`rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                      xpAllocationMode === "focus"
+                        ? "border-[#1E6B45] bg-[#E7EFE9] text-[#15251D]"
+                        : "border-[#D4E0D8] bg-white text-[#475D51] hover:border-[#1E6B45]/50"
+                    }`}
+                  >
+                    <div className="font-bold">Dồn 100% XP vào 1 mô hình</div>
+                    <div className="mt-0.5 text-[11px] opacity-85">
+                      Ưu tiên lên cấp nhanh 1 nhân vật hoặc cây/hoa bạn chọn
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setXpAllocationMode("split")}
+                    className={`rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                      xpAllocationMode === "split"
+                        ? "border-[#1E6B45] bg-[#E7EFE9] text-[#15251D]"
+                        : "border-[#D4E0D8] bg-white text-[#475D51] hover:border-[#1E6B45]/50"
+                    }`}
+                  >
+                    <div className="font-bold">
+                      Chia đều cho các mô hình ({nonMaxItems.length || allocatableItems.length})
+                    </div>
+                    <div className="mt-0.5 text-[11px] opacity-85">
+                      {nonMaxItems.length > 0
+                        ? `Chia đều cho ${nonMaxItems.length} mô hình chưa đạt Lv.5`
+                        : "Tất cả đều tối đa · chia đều toàn bộ bộ sưu tập"}
+                    </div>
+                  </button>
+                </div>
+
+                {xpAllocationMode === "focus" && (
+                  <div>
+                    <label
+                      htmlFor="xp-target-companion"
+                      className="block text-[11px] font-semibold text-[#475D51]"
+                    >
+                      Chọn mô hình nhận XP
+                    </label>
+                    <select
+                      id="xp-target-companion"
+                      value={targetCompanionId}
+                      onChange={(e) => setTargetCompanionId(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-[#D4E0D8] bg-white px-3 text-xs font-semibold text-[#15251D]"
+                    >
+                      {allocatableItems.map((item) => (
+                        <option key={item.itemId} value={item.itemId}>
+                          {item.item.name} — Lv.{item.level}/5 ({item.xp}/{item.xpRequired} XP)
+                          {item.itemId === activeCompanionId ? " · Đang chọn" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

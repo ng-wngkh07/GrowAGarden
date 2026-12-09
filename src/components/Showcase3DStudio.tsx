@@ -29,6 +29,7 @@ import {
   FULL_CATALOG,
   getCatalogItemById,
   getCompanionStageInfo,
+  getEffectiveFlightProfile,
   type CharizardBranch,
 } from "@/lib/catalog";
 import type { GraphicsQuality } from "@/lib/db";
@@ -63,6 +64,7 @@ export function Showcase3DStudio({
   const [flowerId, setFlowerId] = useState<string>(FLOWER_ITEMS[0]?.id ?? "huong-duong");
 
   const [level, setLevel] = useState<number>(5);
+  const [ensembleMode, setEnsembleMode] = useState<boolean>(false);
   const [charizardBranch, setCharizardBranch] = useState<CharizardBranch>("mega-x");
   const [goldenFruits, setGoldenFruits] = useState<boolean>(true);
   const [silhouette, setSilhouette] = useState<boolean>(false);
@@ -145,6 +147,50 @@ export function Showcase3DStudio({
     [currentItem, level, stageInfo, charizardBranch]
   );
 
+  const ensembleCollection: SerializedCollectionItem[] | undefined = useMemo(() => {
+    if (!ensembleMode) return undefined;
+    return ANIME_CHARACTERS.map((charItem) => {
+      const branch = charItem.id === "charizard" && level >= 5 ? charizardBranch : null;
+      const xp =
+        level >= 5
+          ? charItem.xpRequired
+          : Math.round(charItem.xpRequired * ([0, 0.26, 0.46, 0.72, 1][level - 1] ?? 0));
+      const info = getCompanionStageInfo(charItem, xp, branch);
+      return {
+        id: `ensemble-${charItem.id}`,
+        itemId: charItem.id,
+        category: charItem.category,
+        stars: 1,
+        xp,
+        xpRequired: charItem.xpRequired,
+        level,
+        stageName: info.stageName,
+        currentThreshold: info.currentThreshold,
+        nextThreshold: info.nextThreshold,
+        progressPercent: info.progressPercent,
+        isMax: level >= 5,
+        evolutionBranch: branch,
+        finisherCount: 0,
+        unlockedAt: "2026-01-01T00:00:00.000Z",
+        lastLeveledAt: null,
+        item: charItem,
+      };
+    });
+  }, [ensembleMode, level, charizardBranch]);
+
+  const flyingCountInEnsemble = useMemo(
+    () =>
+      ANIME_CHARACTERS.filter(
+        (c) =>
+          getEffectiveFlightProfile(
+            c,
+            level,
+            c.id === "charizard" && level >= 5 ? charizardBranch : null
+          ) !== null
+      ).length,
+    [level, charizardBranch]
+  );
+
   const handleTriggerFinisher = () => {
     if (currentItem.category !== "character") return;
     setSilhouette(false);
@@ -177,6 +223,8 @@ export function Showcase3DStudio({
         activeBiomeId={biomeId}
         graphicsQuality={graphicsQuality}
         activeCompanion={syntheticCompanion}
+        collection={ensembleCollection}
+        ensembleMode={ensembleMode}
         activePlant={null}
         maturePlants={[]}
         isStudying={false}
@@ -185,6 +233,10 @@ export function Showcase3DStudio({
         finisherSignal={finisherSignal}
         onFinisherFinished={() => setFinisherSignal(null)}
         onSelectMaturePlant={() => {}}
+        onSelectCompanion={(itemId) => {
+          setTab("characters");
+          setCharId(itemId);
+        }}
         onGpuDetected={(info) => setGpuInfo(info)}
       />
 
@@ -234,6 +286,25 @@ export function Showcase3DStudio({
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setTab("characters");
+              setEnsembleMode((v) => !v);
+            }}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl px-3 text-xs font-extrabold shadow-md transition ${
+              ensembleMode
+                ? "bg-[#1E7A4C] text-white"
+                : "game-btn-surface text-[#15251D]"
+            }`}
+          >
+            <Layers className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {ensembleMode
+                ? `Đang hiện tất cả 10 (${flyingCountInEnsemble} bay)`
+                : "Toàn cảnh 10 Nhân vật (Đất + Bay)"}
+            </span>
+          </button>
           {gpuInfo && (
             <div className="game-hud-glass hidden rounded-2xl px-3 py-2 text-[11px] font-semibold md:block">
               GPU: <span className="font-bold text-[#1E7A4C] uppercase">{gpuInfo.tier}</span> ·{" "}

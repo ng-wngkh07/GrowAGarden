@@ -8,9 +8,11 @@ import {
   getDb,
   getDbPath,
   getProfile,
+  getSchemaVersion,
   serializeCollectionItem,
   serializePlant,
 } from "./db";
+import { getCurrentAppVersion } from "./app-updater";
 import { FULL_CATALOG, getCatalogItemById, type GachaRarity } from "./catalog";
 import { MINUTES_PER_BONUS_ORB } from "./gacha-engine";
 import { getEvidenceRoot } from "./evidence-storage";
@@ -220,6 +222,7 @@ export function buildAppState(): AppState {
       tutorialCompleted: Boolean(profile.tutorial_completed),
       activeBiomeId: profile.active_biome_id || "cloud-meadow",
       graphicsQuality: profile.graphics_quality || "auto",
+      xpAllocationMode: profile.xp_allocation_mode === "split" ? "split" : "focus",
       activeCompanionId: profile.active_companion_id,
     },
     activePlant,
@@ -244,6 +247,8 @@ export function buildAppState(): AppState {
     storage: {
       evidenceDir: evidenceRoot,
       dbPath: getDbPath(),
+      schemaVersion: getSchemaVersion(db),
+      appVersion: getCurrentAppVersion(),
       ocrEngine: getActiveOcrEngineLabel(),
       aiGatewayStatus: getAiGatewayStatus(),
       platform: process.platform,

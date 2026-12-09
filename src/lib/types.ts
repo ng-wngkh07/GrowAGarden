@@ -1,7 +1,7 @@
 import type { CatalogCategory, CatalogItem, CharizardBranch, GachaRarity } from "@/lib/catalog";
 import type { GardenMode, PlantSpecies } from "@/lib/plants";
 import type { SessionRewardResult, WeatherState } from "@/lib/xp-engine";
-import type { GraphicsQuality } from "@/lib/db";
+import type { GraphicsQuality, XpAllocationMode } from "@/lib/db";
 
 export interface SerializedPlant {
   id: string;
@@ -136,6 +136,7 @@ export interface AppState {
     tutorialCompleted: boolean;
     activeBiomeId: string;
     graphicsQuality: GraphicsQuality;
+    xpAllocationMode: XpAllocationMode;
     activeCompanionId: string | null;
   };
   activePlant: (SerializedPlant & { evidenceCount: number }) | null;
@@ -152,16 +153,30 @@ export interface AppState {
   storage: {
     evidenceDir: string;
     dbPath: string;
+    schemaVersion: number;
+    appVersion: string;
     ocrEngine: string;
     aiGatewayStatus: "configured" | "offline-fallback";
     platform: string;
   };
 }
 
+export interface XpAllocationItem {
+  itemId: string;
+  name: string;
+  category: CatalogCategory;
+  xpAdded: number;
+  prevLevel: number;
+  newLevel: number;
+  reachedMax: boolean;
+}
+
 export interface SessionCompleteResponse {
   ok: boolean;
   belowMinimumMinutes: boolean;
   rewards: SessionRewardResult;
+  xpAllocationMode?: XpAllocationMode;
+  xpAllocations?: XpAllocationItem[];
   orbsEarned: number;
   orbsFromLevelMax: number;
   orbsFromStudyHours: number;
@@ -188,6 +203,7 @@ export interface CloudGardenDesktopBridge {
   isDesktop: boolean;
   platform: string;
   openEvidenceFolder: () => Promise<{ ok: boolean; error?: string }>;
+  openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 declare global {

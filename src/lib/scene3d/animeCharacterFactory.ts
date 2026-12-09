@@ -283,6 +283,7 @@ export function createAnimeCharacterRig(
     silhouette?: boolean;
     evolutionBranch?: CharizardBranch | null;
     targetScale?: number;
+    disablePointLights?: boolean;
   }
 ): AnimeCharacterRig {
   const root = new THREE.Group();
@@ -385,15 +386,17 @@ export function createAnimeCharacterRig(
     }
 
     // Subtle hero rim & front fill light for dark outfits like Gojo / Asta / Ichigo
-    if (clampedLevel >= 3 || characterId === "gojo") {
-      const auraLight = new THREE.PointLight(spec.auraColor, clampedLevel >= 5 ? 1.5 : 0.9, 5.5, 1.6);
-      auraLight.position.set(0, 1.3, 0.2);
-      auraGroup.add(auraLight);
-    }
-    if (characterId === "gojo" || characterId === "ichigo" || characterId === "asta") {
-      const frontFill = new THREE.PointLight("#F8FAFC", characterId === "gojo" ? 2.1 : 1.85, 6.5, 1.3);
-      frontFill.position.set(characterId === "gojo" ? 0 : 0.4, 1.85, 2.3);
-      auraGroup.add(frontFill);
+    if (!options?.disablePointLights) {
+      if (clampedLevel >= 3 || characterId === "gojo") {
+        const auraLight = new THREE.PointLight(spec.auraColor, clampedLevel >= 5 ? 1.5 : 0.9, 5.5, 1.6);
+        auraLight.position.set(0, 1.3, 0.2);
+        auraGroup.add(auraLight);
+      }
+      if (characterId === "gojo" || characterId === "ichigo" || characterId === "asta") {
+        const frontFill = new THREE.PointLight("#F8FAFC", characterId === "gojo" ? 2.1 : 1.85, 6.5, 1.3);
+        frontFill.position.set(characterId === "gojo" ? 0 : 0.4, 1.85, 2.3);
+        auraGroup.add(frontFill);
+      }
     }
   }
 

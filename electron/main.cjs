@@ -309,6 +309,24 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
+  ipcMain.handle("cloud-garden:open-external", async (_event, targetUrl) => {
+    if (
+      typeof targetUrl !== "string" ||
+      !targetUrl.startsWith("https://github.com/ng-wngkh07/GrowAGarden/")
+    ) {
+      return { ok: false, error: "Liên kết không nằm trong danh sách phát hành chính thức." };
+    }
+    try {
+      await shell.openExternal(targetUrl);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Không thể mở liên kết tải về.",
+      };
+    }
+  });
+
   createWindow();
   try {
     await startBackendAndLoad();

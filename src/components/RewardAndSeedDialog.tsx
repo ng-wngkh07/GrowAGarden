@@ -200,6 +200,44 @@ export function RewardAndSeedDialog({
                 </div>
               </div>
 
+              {completionResult.xpAllocations && completionResult.xpAllocations.length > 0 && (
+                <div className="rounded-2xl border border-[#D4E0D8] bg-[#F8FAF8] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[#15251D]">
+                      Phân bổ XP cho mô hình 3D
+                    </h3>
+                    <span className="rounded-full bg-[#E7EFE9] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E6B45]">
+                      {completionResult.xpAllocationMode === "split"
+                        ? `Chia đều (${completionResult.xpAllocations.length} mô hình)`
+                        : "Dồn 100% vào 1 mô hình"}
+                    </span>
+                  </div>
+                  <ul className="mt-2.5 space-y-1.5">
+                    {completionResult.xpAllocations.map((alloc) => (
+                      <li
+                        key={alloc.itemId}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#D4E0D8] bg-white px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-[#15251D]">
+                          <span>{alloc.name}</span>
+                          <span className="rounded bg-[#F3F6F3] px-1.5 py-0.5 text-[11px] text-[#475D51]">
+                            {alloc.newLevel > alloc.prevLevel
+                              ? `Lv.${alloc.prevLevel} → Lv.${alloc.newLevel}`
+                              : `Lv.${alloc.newLevel}/5`}
+                          </span>
+                          {alloc.reachedMax && (
+                            <span className="rounded bg-[#FEF5DF] px-1.5 py-0.5 text-[11px] font-bold text-[#9A6506]">
+                              MAX Lv.5
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-bold text-[#1E6B45]">+{alloc.xpAdded} XP</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div>
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#15251D]">
                   <FolderCheck className="h-4 w-4 text-[#1E6B45]" aria-hidden="true" />

@@ -7,9 +7,9 @@ import {
   SessionRow,
   serializePlant,
   type CollectionItemRow,
+  type XpAllocationMode,
 } from "@/lib/db";
-import { getCatalogItemById, getCompanionStageInfo } from "@/lib/catalog";
-import { calculateStudyHourOrbs } from "@/lib/gacha-engine";
+import { calculateStudyHourOrbs, computeXpDistribution } from "@/lib/gacha-engine";
 import {
   commitStagedFileToEvidence,
   normalizeSubjectFolder,
@@ -23,7 +23,7 @@ import {
   MIN_SESSION_MINUTES,
 } from "@/lib/xp-engine";
 import { buildAppState } from "@/lib/app-state";
-import type { FinisherEvent } from "@/lib/types";
+import type { FinisherEvent, XpAllocationItem } from "@/lib/types";
 
 export const runtime = "nodejs";
 
@@ -54,6 +54,8 @@ export async function POST(
     const body = (await req.json()) as {
       subjects?: SubjectSubmissionInput[];
       adjustedEndedAt?: string;
+      xpAllocationMode?: XpAllocationMode;
+      targetCompanionId?: string;
     };
 
     if (!Array.isArray(body.subjects) || body.subjects.length === 0) {
@@ -311,40 +313,60 @@ export async function POST(
       let orbsFromLevelMax = 0;
       let finisherEvent: FinisherEvent | null = null;
 
-      // Apply XP & Level progression to active collection companion (character, tree, or flower)
-      const activeCompanionRow = profile.active_companion_id
-        ? (db
-            .prepare("SELECT * FROM collection_items WHERE item_id = ?")
-            .get(profile.active_companion_id) as unknown as CollectionItemRow | undefined)
-        : undefined;
+      const resolvedXpMode: XpAllocationMode =
+        body.xpAllocationMode === "split" || body.xpAllocationMode === "focus"
+          ? body.xpAllocationMode
+          : profile.xp_allocation_mode === "split"
+            ? "split"
+            : "focus";
 
-      if (activeCompanionRow && activeCompanionRow.category !== "biome") {
-        const companionDef = getCatalogItemById(activeCompanionRow.item_id);
-        const resonanceBonus = 1 + Math.max(0, activeCompanionRow.stars - 1) * 0.05;
-        const companionXpEarned = Math.round(rewards.totalXp * resonanceBonus);
-        const wasBelowMax = activeCompanionRow.xp < activeCompanionRow.xp_required;
-        const nextCompXp = Math.min(
-          activeCompanionRow.xp_required,
-          activeCompanionRow.xp + companionXpEarned
-        );
-        const compStage = getCompanionStageInfo(
-          companionDef,
-          nextCompXp,
-          activeCompanionRow.evolution_branch
-        );
-        const hitMaxNow = wasBelowMax && nextCompXp >= activeCompanionRow.xp_required;
-        if (hitMaxNow) {
-          orbsFromLevelMax = 1;
-          finisherEvent = {
-            itemId: activeCompanionRow.item_id,
-            category: activeCompanionRow.category,
-            name: companionDef.name,
-            finisherName: companionDef.finisherName || "Bừng Sáng Cấp Tối Đa",
-            evolutionBranch: activeCompanionRow.evolution_branch,
-            needsBranchChoice: Boolean(
-              companionDef.hasLevel5Branch && !activeCompanionRow.evolution_branch
-            ),
-          };
+      const unlockedCollectionRows = db
+        .prepare("SELECT * FROM collection_items ORDER BY unlocked_at ASC")
+        .all() as unknown as CollectionItemRow[];
+
+      const distributions = computeXpDistribution(
+        unlockedCollectionRows.map((row) => ({
+          itemId: row.item_id,
+          category: row.category,
+          stars: row.stars,
+          xp: row.xp,
+          xpRequired: row.xp_required,
+          level: row.level,
+          evolutionBranch: row.evolution_branch,
+        })),
+        rewards.totalXp,
+        resolvedXpMode,
+        typeof body.targetCompanionId === "string" ? body.targetCompanionId : null,
+        profile.active_companion_id
+      );
+
+      const xpAllocations: XpAllocationItem[] = distributions.map((d) => ({
+        itemId: d.itemId,
+        name: d.name,
+        category: d.category,
+        xpAdded: d.xpAdded,
+        prevLevel: d.prevLevel,
+        newLevel: d.newLevel,
+        reachedMax: d.reachedMax,
+      }));
+
+      for (const alloc of distributions) {
+        if (alloc.reachedMax) {
+          orbsFromLevelMax += 1;
+          const shouldReplaceFinisher =
+            !finisherEvent ||
+            (finisherEvent.category !== "character" && alloc.category === "character") ||
+            alloc.needsBranchChoice;
+          if (shouldReplaceFinisher) {
+            finisherEvent = {
+              itemId: alloc.itemId,
+              category: alloc.category,
+              name: alloc.name,
+              finisherName: alloc.finisherName,
+              evolutionBranch: alloc.evolutionBranch,
+              needsBranchChoice: alloc.needsBranchChoice,
+            };
+          }
         }
 
         db.prepare(
@@ -354,21 +376,25 @@ export async function POST(
                finisher_count = finisher_count + ?,
                last_leveled_at = ?
            WHERE item_id = ?`
-        ).run(
-          nextCompXp,
-          compStage.level,
-          hitMaxNow ? 1 : 0,
-          nowIso,
-          activeCompanionRow.item_id
-        );
+        ).run(alloc.nextXp, alloc.newLevel, alloc.reachedMax ? 1 : 0, nowIso, alloc.itemId);
       }
 
       if (activePlant) {
-        const applied = applyXpToPlant(activePlant.species_id, activePlant.xp, rewards.totalXp);
+        const plantAlloc = distributions.find((d) => d.itemId === activePlant.species_id);
+        const hasSyncedCollectionRow = unlockedCollectionRows.some(
+          (row) => row.item_id === activePlant.species_id
+        );
+        const xpForPlant = plantAlloc
+          ? plantAlloc.xpAdded
+          : hasSyncedCollectionRow
+            ? 0
+            : rewards.totalXp;
+
+        const applied = applyXpToPlant(activePlant.species_id, activePlant.xp, xpForPlant);
         const newMinutes = activePlant.total_minutes + effectiveMinutes;
         const newGolden = activePlant.golden_count + (rewards.goldenTriggered ? 1 : 0);
 
-        if (applied.reachedMax) {
+        if (xpForPlant > 0 && applied.reachedMax) {
           db.prepare(
             `UPDATE plants
              SET status = 'mature', xp = ?, level = 5, matured_at = ?, total_minutes = ?, golden_count = ?
@@ -393,9 +419,8 @@ export async function POST(
           pendingOverflow = profile.pending_overflow_xp + applied.overflowXp;
           pendingSeedJson = JSON.stringify(choices);
 
-          // If the active companion was a character (not this plant), still award orb when plant matures!
-          if (!activeCompanionRow || activeCompanionRow.item_id !== activePlant.species_id) {
-            if (orbsFromLevelMax === 0) orbsFromLevelMax = 1;
+          if (!plantAlloc && orbsFromLevelMax === 0) {
+            orbsFromLevelMax = 1;
           }
 
           plantUpdate = {
@@ -422,7 +447,7 @@ export async function POST(
             activePlant: serializePlant(updatedRow),
           };
         }
-      } else {
+      } else if (distributions.length === 0) {
         pendingOverflow = profile.pending_overflow_xp + rewards.totalXp;
       }
 
@@ -472,6 +497,8 @@ export async function POST(
         ok: true,
         belowMinimumMinutes: effectiveMinutes < MIN_SESSION_MINUTES,
         rewards,
+        xpAllocationMode: resolvedXpMode,
+        xpAllocations,
         orbsEarned: totalOrbsEarned,
         orbsFromLevelMax,
         orbsFromStudyHours,

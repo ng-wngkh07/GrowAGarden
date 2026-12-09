@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb, getProfile, type GraphicsQuality } from "@/lib/db";
+import { getDb, getProfile, type GraphicsQuality, type XpAllocationMode } from "@/lib/db";
 import { GardenMode, pickSeedPackChoices } from "@/lib/plants";
 import { buildAppState } from "@/lib/app-state";
 import { SECURITY_HEADERS } from "@/lib/security";
@@ -7,12 +7,14 @@ import { SECURITY_HEADERS } from "@/lib/security";
 export const runtime = "nodejs";
 
 const VALID_QUALITY = new Set<GraphicsQuality>(["auto", "low", "medium", "high", "ultra"]);
+const VALID_XP_MODE = new Set<XpAllocationMode>(["focus", "split"]);
 
 export async function PATCH(req: Request) {
   try {
     const body = (await req.json()) as {
       gardenMode?: GardenMode;
       graphicsQuality?: GraphicsQuality;
+      xpAllocationMode?: XpAllocationMode;
     };
 
     const db = getDb();
@@ -53,14 +55,27 @@ export async function PATCH(req: Request) {
       nextQuality = body.graphicsQuality;
     }
 
+    let nextXpMode: XpAllocationMode =
+      profile.xp_allocation_mode === "split" ? "split" : "focus";
+    if (body.xpAllocationMode) {
+      if (!VALID_XP_MODE.has(body.xpAllocationMode)) {
+        return NextResponse.json(
+          { error: "Chế độ phân bổ XP không hợp lệ." },
+          { status: 400, headers: SECURITY_HEADERS }
+        );
+      }
+      nextXpMode = body.xpAllocationMode;
+    }
+
     db.prepare(
       `UPDATE profile
        SET garden_mode = ?,
            pending_seed_choices_json = ?,
            graphics_quality = ?,
+           xp_allocation_mode = ?,
            updated_at = ?
        WHERE id = 1`
-    ).run(nextMode, nextChoicesJson, nextQuality, nowIso);
+    ).run(nextMode, nextChoicesJson, nextQuality, nextXpMode, nowIso);
 
     return NextResponse.json({ state: buildAppState() }, { headers: SECURITY_HEADERS });
   } catch (err) {

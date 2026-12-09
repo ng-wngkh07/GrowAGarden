@@ -6,11 +6,13 @@ import {
   BIOME_CATALOG,
   getCatalogItemById,
   getCompanionStageInfo,
+  getEffectiveFlightProfile,
 } from "@/lib/catalog";
 import {
   GACHA_PITY_SR_LIMIT,
   GACHA_PITY_SSR_HARD,
   calculateStudyHourOrbs,
+  computeXpDistribution,
   rollGacha,
 } from "@/lib/gacha-engine";
 import { PLANT_CATALOG } from "@/lib/plants";
@@ -151,5 +153,79 @@ describe("gacha-engine & anime catalog", () => {
         }
       }
     }
+  });
+
+  it("assigns accurate sky flight profiles per character, evolution level, and Charizard branch", () => {
+    const goku = getCatalogItemById("goku");
+    const doraemon = getCatalogItemById("doraemon");
+    const charizard = getCatalogItemById("charizard");
+    const luffy = getCatalogItemById("luffy");
+    const pikachu = getCatalogItemById("pikachu");
+
+    expect(getEffectiveFlightProfile(goku, 1)?.mode).toBe("sky-orbit");
+    expect(getEffectiveFlightProfile(doraemon, 1)?.mode).toBe("sky-orbit");
+    expect(getEffectiveFlightProfile(pikachu, 5)).toBeNull();
+
+    // Charizard: Lv1-3 grounded, Lv4/Mega X/Mega Y flying, Gigantamax grounded
+    expect(getEffectiveFlightProfile(charizard, 2)).toBeNull();
+    expect(getEffectiveFlightProfile(charizard, 4)?.mode).toBe("sky-orbit");
+    expect(getEffectiveFlightProfile(charizard, 5, "mega-x")?.mode).toBe("sky-orbit");
+    expect(getEffectiveFlightProfile(charizard, 5, "mega-y")?.mode).toBe("sky-orbit");
+    expect(getEffectiveFlightProfile(charizard, 5, "gigantamax")).toBeNull();
+
+    // Luffy flies only at Gear 5
+    expect(getEffectiveFlightProfile(luffy, 4)).toBeNull();
+    expect(getEffectiveFlightProfile(luffy, 5)?.mode).toBe("sky-hover");
+  });
+
+  it("distributes XP in both focus mode and split mode across non-max unlocked models", () => {
+    const items = [
+      {
+        itemId: "goku",
+        category: "character" as const,
+        stars: 1,
+        xp: 100,
+        xpRequired: 2000,
+        level: 1,
+        evolutionBranch: null,
+      },
+      {
+        itemId: "luffy",
+        category: "character" as const,
+        stars: 3, // +10% Resonance bonus
+        xp: 0,
+        xpRequired: 2000,
+        level: 1,
+        evolutionBranch: null,
+      },
+      {
+        itemId: "thong-xanh",
+        category: "tree" as const,
+        stars: 1,
+        xp: 1000,
+        xpRequired: 1000, // already maxed, skipped in split when others are non-max
+        level: 5,
+        evolutionBranch: null,
+      },
+      {
+        itemId: "cloud-meadow",
+        category: "biome" as const,
+        stars: 1,
+        xp: 0,
+        xpRequired: 0,
+        level: 1,
+        evolutionBranch: null,
+      },
+    ];
+
+    const focusRes = computeXpDistribution(items, 100, "focus", "luffy", "goku");
+    expect(focusRes).toHaveLength(1);
+    expect(focusRes[0].itemId).toBe("luffy");
+    expect(focusRes[0].xpAdded).toBe(110); // 100 * 1.10 (3 stars)
+
+    const splitRes = computeXpDistribution(items, 101, "split", null, "goku");
+    expect(splitRes.map((r) => r.itemId)).toEqual(["goku", "luffy"]);
+    expect(splitRes[0].xpAdded).toBe(51); // active companion gets remainder +1
+    expect(splitRes[1].xpAdded).toBe(55); // 50 * 1.10 = 55
   });
 });

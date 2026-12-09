@@ -8,6 +8,16 @@ import {
 export type CatalogCategory = "character" | "tree" | "flower" | "biome";
 export type GachaRarity = "R" | "SR" | "SSR";
 export type CharizardBranch = "mega-x" | "mega-y" | "gigantamax";
+export type FlightMode = "ground" | "sky-orbit" | "sky-hover";
+
+export interface FlightProfile {
+  mode: FlightMode;
+  minLevel: number;
+  altitude: number;
+  orbitRadius: number;
+  speed: number;
+  bankFactor: number;
+}
 
 export interface CatalogStageDef {
   level: 1 | 2 | 3 | 4 | 5;
@@ -33,6 +43,7 @@ export interface CatalogItem {
   stages: CatalogStageDef[];
   finisherName?: string;
   finisherDescription?: string;
+  flightProfile?: FlightProfile;
   hasLevel5Branch?: boolean;
   level5Branches?: Array<{
     id: CharizardBranch;
@@ -58,6 +69,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Kamehameha 3D",
     finisherDescription:
       "Tụ cầu năng lượng lam rực sáng giữa hai lòng bàn tay và phóng chùm tia xoắn ốc 3D xuyên không gian.",
+    flightProfile: {
+      mode: "sky-orbit",
+      minLevel: 1,
+      altitude: 4.1,
+      orbitRadius: 7.4,
+      speed: 0.22,
+      bankFactor: 0.42,
+    },
     stages: [
       { level: 1, name: "Super Saiyan 1", description: "Tóc vàng dựng đứng, hào quang ki vàng rực." },
       { level: 2, name: "Super Saiyan 3", description: "Mái tóc vàng dài quá lưng, vòng điện tử khí bao quanh." },
@@ -80,6 +99,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Bajrang Gun 3D",
     finisherDescription:
       "Biến hóa Gear 5 Nika, phóng nắm đấm khổng lồ bọc Haki Bá Vương sấm sét đỏ đen giáng xuống 3D.",
+    flightProfile: {
+      mode: "sky-hover",
+      minLevel: 5,
+      altitude: 3.4,
+      orbitRadius: 5.8,
+      speed: 0.18,
+      bankFactor: 0.26,
+    },
     stages: [
       { level: 1, name: "Gear 1", description: "Trang phục đỏ kinh điển, mũ rơm đặc trưng." },
       { level: 2, name: "Gear 2", description: "Hơi nước hồng bốc lên nóng rực quanh cơ thể." },
@@ -102,6 +129,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Đại Bác Không Khí & Cánh Cửa Thần Kỳ 3D",
     finisherDescription:
       "Mở Cánh Cửa Thần Kỳ 3D rực sáng và phóng vòng xung kích Đại Bác Không Khí kết hợp mưa bảo bối vàng.",
+    flightProfile: {
+      mode: "sky-orbit",
+      minLevel: 1,
+      altitude: 3.5,
+      orbitRadius: 6.1,
+      speed: 0.19,
+      bankFactor: 0.28,
+    },
     stages: [
       { level: 1, name: "Chong Chóng Tre", description: "Bay lượn nhẹ nhàng với chong chóng tre trên đỉnh đầu." },
       { level: 2, name: "Đèn Pin Phóng To / Thu Nhỏ", description: "Trang bị đèn pin bảo bối phát tia sáng lục lam." },
@@ -124,6 +159,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Điện 100.000V (100kV) 3D",
     finisherDescription:
       "Tích cầu sét vàng rực quanh má và phóng loạt cột sét 3D phân nhánh đánh xuống kèm sóng điện từ.",
+    flightProfile: {
+      mode: "ground",
+      minLevel: 99,
+      altitude: 0,
+      orbitRadius: 0,
+      speed: 0,
+      bankFactor: 0,
+    },
     stages: [
       { level: 1, name: "Pichu Khởi Nguyên", description: "Hình dáng nhỏ nhắn với tia điện tí tách quanh má." },
       { level: 2, name: "Pikachu Chiến Đấu", description: "Đuôi tia sét sắc nét, sẵn sàng bật nhảy." },
@@ -146,6 +189,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Blast Burn / G-Max Wildfire 3D",
     finisherDescription:
       "Phóng xoáy rồng lửa 3D khổng lồ biến sắc xanh lam (Mega X), vàng cam (Mega Y) hoặc bão lửa (Gigantamax).",
+    flightProfile: {
+      mode: "sky-orbit",
+      minLevel: 4,
+      altitude: 5.2,
+      orbitRadius: 8.8,
+      speed: 0.24,
+      bankFactor: 0.48,
+    },
     hasLevel5Branch: true,
     level5Branches: [
       { id: "mega-x", name: "Mega Charizard X", subtitle: "Thân đen · Lửa xanh lam", accent: "#38BDF8" },
@@ -174,6 +225,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Getsuga Tenshō 3D",
     finisherDescription:
       "Vung kiếm giải phóng vầng trăng khuyết linh áp 3D khổng lồ càn quét mặt sân.",
+    flightProfile: {
+      mode: "sky-hover",
+      minLevel: 4,
+      altitude: 3.2,
+      orbitRadius: 6.4,
+      speed: 0.2,
+      bankFactor: 0.32,
+    },
     stages: [
       { level: 1, name: "Shinigami (Zangetsu)", description: "Áo choàng Tử Thần đen và đại đao Zangetsu." },
       { level: 2, name: "Bankai (Tensa Zangetsu)", description: "Áo choàng dài xẻ tà và thanh kiếm đen tốc độ cao." },
@@ -196,6 +255,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Black Meteorite / Infinite Slash 3D",
     finisherDescription:
       "Bung đôi cánh ác quỷ Anti-Magic lao thành sao băng đen đỏ và tung nhát chém 3D xé không gian.",
+    flightProfile: {
+      mode: "sky-hover",
+      minLevel: 4,
+      altitude: 3.3,
+      orbitRadius: 6.6,
+      speed: 0.21,
+      bankFactor: 0.34,
+    },
     stages: [
       { level: 1, name: "Kiếm Diệt Ma", description: "Áo choàng Hắc Bạo Ngưu và thanh đại kiếm gỉ đen." },
       { level: 2, name: "Black Asta (1 Cánh)", description: "Nửa thân phủ Anti-Magic đen đỏ cùng một cánh quỷ." },
@@ -218,6 +285,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Rasenshuriken 3D",
     finisherDescription:
       "Tạo phi tiêu gió xoáy 3D phát sáng rực rỡ, ném ra kích nổ cầu phong ấn chakra khổng lồ.",
+    flightProfile: {
+      mode: "sky-hover",
+      minLevel: 5,
+      altitude: 3.0,
+      orbitRadius: 5.6,
+      speed: 0.19,
+      bankFactor: 0.28,
+    },
     stages: [
       { level: 1, name: "Genin Konoha", description: "Bộ đồ cam xanh đặc trưng với băng trán Làng Lá." },
       { level: 2, name: "Áo Choàng Cửu Vĩ", description: "Chakra đỏ cam bùng cháy cùng 3 đuôi hồ ly." },
@@ -240,6 +315,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Hollow Purple (Tử Hư Thức) 3D",
     finisherDescription:
       "Hợp nhất cầu xanh (Thương) và cầu đỏ (Hách) thành quả cầu tím Hollow Purple phóng xuyên không gian 3D.",
+    flightProfile: {
+      mode: "sky-hover",
+      minLevel: 3,
+      altitude: 3.1,
+      orbitRadius: 5.2,
+      speed: 0.14,
+      bankFactor: 0.18,
+    },
     stages: [
       { level: 1, name: "Chú Thuật Sư Đặc Cấp", description: "Băng bịt mắt đen và đồng phục chú thuật." },
       { level: 2, name: "Lục Nhãn Thức Tỉnh", description: "Mở lộ đôi mắt xanh phát sáng, hào quang vô hạ hạn." },
@@ -262,6 +345,14 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     finisherName: "Hỏa Thần Thần Lạc - Rồng Lửa 3D",
     finisherDescription:
       "Vung Nhật Luân Kiếm phóng rồng lửa 3D uốn lượn rực sáng quanh khu vườn.",
+    flightProfile: {
+      mode: "ground",
+      minLevel: 99,
+      altitude: 0,
+      orbitRadius: 0,
+      speed: 0,
+      bankFactor: 0,
+    },
     stages: [
       { level: 1, name: "Hơi Thở Của Nước", description: "Áo haori caro xanh đen và kiếm Nhật Luân đen." },
       { level: 2, name: "Thủy Long Hoàn Vũ", description: "Dòng nước xoáy 3D xanh ngọc quanh lưỡi kiếm." },
@@ -390,6 +481,22 @@ export const CATALOG_BY_ID = new Map<string, CatalogItem>(
 
 export function getCatalogItemById(id: string): CatalogItem {
   return CATALOG_BY_ID.get(id) ?? TREE_ITEMS[0];
+}
+
+export function getEffectiveFlightProfile(
+  item: CatalogItem,
+  level: number,
+  evolutionBranch?: CharizardBranch | null
+): FlightProfile | null {
+  const profile = item.flightProfile;
+  if (!profile || profile.mode === "ground" || level < profile.minLevel) {
+    return null;
+  }
+  // Gigantamax Charizard is a giant grounded kaiju form while Lv.4 / Mega X / Mega Y fly
+  if (item.id === "charizard" && level >= 5 && evolutionBranch === "gigantamax") {
+    return null;
+  }
+  return profile;
 }
 
 export function getCompanionStageInfo(

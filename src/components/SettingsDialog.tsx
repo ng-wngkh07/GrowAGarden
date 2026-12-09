@@ -1,8 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X, ShieldCheck, CheckCircle2, HardDrive, FolderOpen, Cpu, HelpCircle } from "lucide-react";
-import type { GraphicsQuality } from "@/lib/db";
+import {
+  X,
+  ShieldCheck,
+  CheckCircle2,
+  HardDrive,
+  FolderOpen,
+  Cpu,
+  HelpCircle,
+  RefreshCw,
+  Download,
+  Sliders,
+} from "lucide-react";
+import type { UpdateCheckResult } from "@/lib/app-updater";
+import type { GraphicsQuality, XpAllocationMode } from "@/lib/db";
 import type { GardenMode } from "@/lib/plants";
 import type { AppState } from "@/lib/types";
 
@@ -28,13 +40,19 @@ export function SettingsDialog({
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(
     state.profile.graphicsQuality
   );
+  const [xpAllocationMode, setXpAllocationMode] = useState<XpAllocationMode>(
+    state.profile.xpAllocationMode
+  );
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setGardenMode(state.profile.gardenMode);
     setGraphicsQuality(state.profile.graphicsQuality);
-  }, [state.profile.gardenMode, state.profile.graphicsQuality]);
+    setXpAllocationMode(state.profile.xpAllocationMode);
+  }, [state.profile.gardenMode, state.profile.graphicsQuality, state.profile.xpAllocationMode]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -54,7 +72,7 @@ export function SettingsDialog({
       const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gardenMode, graphicsQuality }),
+        body: JSON.stringify({ gardenMode, graphicsQuality, xpAllocationMode }),
       });
       if (res.ok) {
         setSavedNotice(true);
@@ -62,6 +80,32 @@ export function SettingsDialog({
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCheckUpdateNow = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await fetch("/api/updates/check?force=1", { cache: "no-store" });
+      if (res.ok) {
+        setUpdateCheckResult((await res.json()) as UpdateCheckResult);
+      }
+    } catch {
+      setUpdateCheckResult(null);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenExternal = (url: string) => {
+    if (typeof window !== "undefined" && window.cloudGardenDesktop?.openExternal) {
+      window.cloudGardenDesktop.openExternal(url).catch(() => {
+        window.open(url, "_blank", "noopener,noreferrer");
+      });
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
     }
   };
 
@@ -140,6 +184,83 @@ export function SettingsDialog({
               render hiện tại: <strong className="uppercase text-[#1E6B45]">{gpuInfo.tier}</strong>
             </div>
           )}
+
+          <div className="rounded-2xl border border-[#D4E0D8] bg-[#F8FAF8] p-4">
+            <label
+              htmlFor="settings-xp-allocation"
+              className="flex items-center gap-1.5 text-xs font-semibold text-[#15251D]"
+            >
+              <Sliders className="h-3.5 w-3.5 text-[#1E6B45]" aria-hidden="true" />
+              Chế độ phân bổ XP mặc định
+            </label>
+            <select
+              id="settings-xp-allocation"
+              value={xpAllocationMode}
+              onChange={(e) => setXpAllocationMode(e.target.value as XpAllocationMode)}
+              className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4E0D8] bg-white px-3 text-sm text-[#15251D]"
+            >
+              <option value="focus">Dồn 100% XP vào 1 mô hình đang chọn (có thể đổi mỗi lần nộp)</option>
+              <option value="split">Chia đều XP cho các mô hình đã mở khóa chưa đạt tối đa</option>
+            </select>
+          </div>
+
+          <div className="rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold text-[#0C4A6E]">
+                  Phiên bản v{state.storage.appVersion} &amp; Tự động đồng bộ DB (Schema v
+                  {state.storage.schemaVersion})
+                </div>
+                <p className="mt-0.5 text-xs text-[#0369A1]">
+                  DB và tài liệu tách riêng ngoài bộ cài app, tự động sao lưu &amp; nâng cấp cấu trúc khi cập nhật bản mới.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={handleCheckUpdateNow}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0284C7] px-3 text-xs font-bold text-white transition hover:bg-[#0369A1] disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>{checkingUpdate ? "Đang kiểm tra..." : "Kiểm tra cập nhật"}</span>
+              </button>
+            </div>
+            {updateCheckResult && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BAE6FD] bg-white px-3 py-2 text-xs">
+                {updateCheckResult.offline ? (
+                  <span className="text-[#64748B]">
+                    Không kết nối được GitHub Releases (ứng dụng vẫn hoạt động bình thường ngoại tuyến).
+                  </span>
+                ) : updateCheckResult.updateAvailable ? (
+                  <>
+                    <span className="font-semibold text-[#0C4A6E]">
+                      Đã có bản mới v{updateCheckResult.latestVersion}
+                      {updateCheckResult.assetName ? ` (${updateCheckResult.assetName})` : ""}!
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenExternal(
+                          updateCheckResult.downloadUrl || updateCheckResult.releaseUrl
+                        )
+                      }
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#0284C7] px-2.5 font-bold text-white hover:bg-[#0369A1]"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Tải ngay</span>
+                    </button>
+                  </>
+                ) : (
+                  <span className="font-medium text-[#1E6B45]">
+                    Bạn đang dùng phiên bản mới nhất (v{updateCheckResult.currentVersion}).
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
 
           <div className="rounded-2xl border border-[#D4E0D8] bg-[#F8FAF8] p-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#15251D]">

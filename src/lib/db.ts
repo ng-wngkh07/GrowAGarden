@@ -12,6 +12,8 @@ import {
 import { GardenMode, getPlantStageInfo, getSpeciesById } from "./plants";
 
 export type GraphicsQuality = "auto" | "low" | "medium" | "high" | "ultra";
+export type XpAllocationMode = "focus" | "split";
+export const CURRENT_SCHEMA_VERSION = 3;
 
 interface SqliteModule {
   DatabaseSync: new (path: string) => DatabaseSync;
@@ -38,6 +40,53 @@ function ensureColumn(
   }
 }
 
+export function getSchemaVersion(db: DatabaseSync): number {
+  const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
+  return typeof row?.user_version === "number" ? row.user_version : 0;
+}
+
+function formatBackupTimestamp(d = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(
+    d.getMinutes()
+  )}${pad(d.getSeconds())}`;
+}
+
+export function backupDatabaseBeforeMigration(
+  db: DatabaseSync,
+  dbPath: string,
+  fromVersion: number
+): string | null {
+  if (!dbPath || dbPath === ":memory:" || !fs.existsSync(dbPath)) {
+    return null;
+  }
+  try {
+    db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+  } catch {
+    // ignore checkpoint errors if DB wasn't in WAL yet
+  }
+
+  const backupPath = `${dbPath}.bak-v${fromVersion}-${formatBackupTimestamp()}`;
+  fs.copyFileSync(dbPath, backupPath);
+
+  const dir = path.dirname(dbPath);
+  const baseName = `${path.basename(dbPath)}.bak-v`;
+  const existingBackups = fs
+    .readdirSync(dir)
+    .filter((name) => name.startsWith(baseName))
+    .map((name) => ({
+      name,
+      fullPath: path.join(dir, name),
+      mtimeMs: fs.statSync(path.join(dir, name)).mtimeMs,
+    }))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  for (const stale of existingBackups.slice(3)) {
+    fs.rmSync(stale.fullPath, { force: true });
+  }
+  return backupPath;
+}
+
 export function getDb(): DatabaseSync {
   const targetPath = getDbPath();
   if (cachedDb && cachedDbPath === targetPath) {
@@ -55,6 +104,14 @@ export function getDb(): DatabaseSync {
 
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   const db = new SqliteDatabaseSync(targetPath);
+
+  const existingProfileTable = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='profile'")
+    .get() as { name?: string } | undefined;
+  const previousVersion = getSchemaVersion(db);
+  if (existingProfileTable && previousVersion < CURRENT_SCHEMA_VERSION) {
+    backupDatabaseBeforeMigration(db, targetPath, previousVersion);
+  }
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -80,6 +137,7 @@ export function getDb(): DatabaseSync {
       tutorial_completed INTEGER NOT NULL DEFAULT 0,
       active_biome_id TEXT NOT NULL DEFAULT 'cloud-meadow',
       graphics_quality TEXT NOT NULL DEFAULT 'auto',
+      xp_allocation_mode TEXT NOT NULL DEFAULT 'focus',
       active_companion_id TEXT,
       updated_at TEXT NOT NULL
     );
@@ -186,7 +244,9 @@ export function getDb(): DatabaseSync {
   ensureColumn(db, "profile", "tutorial_completed", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "profile", "active_biome_id", "TEXT NOT NULL DEFAULT 'cloud-meadow'");
   ensureColumn(db, "profile", "graphics_quality", "TEXT NOT NULL DEFAULT 'auto'");
+  ensureColumn(db, "profile", "xp_allocation_mode", "TEXT NOT NULL DEFAULT 'focus'");
   ensureColumn(db, "profile", "active_companion_id", "TEXT");
+  db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
 
   const now = new Date().toISOString();
   const profileRow = db.prepare("SELECT id FROM profile WHERE id = 1").get();
@@ -309,6 +369,7 @@ export interface ProfileRow {
   tutorial_completed: number;
   active_biome_id: string;
   graphics_quality: GraphicsQuality;
+  xp_allocation_mode: XpAllocationMode;
   active_companion_id: string | null;
   updated_at: string;
 }

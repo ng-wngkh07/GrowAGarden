@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import { resolveDbPath, resolveEvidenceRoot, resolveStagingRoot } from "@/lib/app-paths";
 import { buildAppState } from "@/lib/app-state";
-import { getDb } from "@/lib/db";
+import { CURRENT_SCHEMA_VERSION, getDb, getSchemaVersion } from "@/lib/db";
 import {
   formatVietnamDate,
   normalizeSubjectFolder,
@@ -124,5 +124,66 @@ describe("evidence-storage", () => {
     };
     assertPlainTree(state, "AppState");
     db.close();
+  });
+
+  it("auto-backups and migrates legacy SQLite DB (v0 without xp_allocation_mode) to current schema version", () => {
+    delete process.env.CLOUD_GARDEN_EVIDENCE_DIR;
+    const migrateDir = path.join(tmpRoot, "legacy-migrate");
+    fs.mkdirSync(migrateDir, { recursive: true });
+    process.env.CLOUD_GARDEN_DATA_DIR = migrateDir;
+
+    const legacyDbPath = resolveDbPath();
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as {
+      DatabaseSync: new (p: string) => {
+        exec: (sql: string) => void;
+        close: () => void;
+      };
+    };
+    const raw = new DatabaseSync(legacyDbPath);
+    raw.exec(`
+      CREATE TABLE profile (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        garden_mode TEXT NOT NULL DEFAULT 'mixed',
+        streak_days INTEGER NOT NULL DEFAULT 3,
+        last_study_date TEXT,
+        freezes_remaining INTEGER NOT NULL DEFAULT 1,
+        last_freeze_week TEXT,
+        golden_pity_misses INTEGER NOT NULL DEFAULT 0,
+        pending_overflow_xp INTEGER NOT NULL DEFAULT 0,
+        pending_seed_choices_json TEXT,
+        gemini_api_key TEXT,
+        total_xp INTEGER NOT NULL DEFAULT 496,
+        total_minutes INTEGER NOT NULL DEFAULT 266,
+        golden_fruits_earned INTEGER NOT NULL DEFAULT 0,
+        gacha_orbs INTEGER NOT NULL DEFAULT 2,
+        study_orb_milestones INTEGER NOT NULL DEFAULT 0,
+        gacha_pity_sr INTEGER NOT NULL DEFAULT 0,
+        gacha_pity_ssr INTEGER NOT NULL DEFAULT 0,
+        tutorial_completed INTEGER NOT NULL DEFAULT 1,
+        active_biome_id TEXT NOT NULL DEFAULT 'cloud-meadow',
+        graphics_quality TEXT NOT NULL DEFAULT 'auto',
+        active_companion_id TEXT,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO profile (id, streak_days, total_xp, total_minutes, updated_at)
+      VALUES (1, 3, 496, 266, '2026-12-08T00:00:00.000Z');
+    `);
+    raw.close();
+
+    const migratedDb = getDb();
+    expect(getSchemaVersion(migratedDb)).toBe(CURRENT_SCHEMA_VERSION);
+
+    const row = migratedDb
+      .prepare("SELECT total_xp, total_minutes, xp_allocation_mode FROM profile WHERE id = 1")
+      .get() as { total_xp: number; total_minutes: number; xp_allocation_mode: string };
+    expect(row.total_xp).toBe(496);
+    expect(row.total_minutes).toBe(266);
+    expect(row.xp_allocation_mode).toBe("focus");
+
+    const backups = fs
+      .readdirSync(migrateDir)
+      .filter((name) => name.startsWith("cloud-garden.db.bak-v0-"));
+    expect(backups.length).toBeGreaterThanOrEqual(1);
+    migratedDb.close();
   });
 });

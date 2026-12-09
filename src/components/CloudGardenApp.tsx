@@ -23,8 +23,10 @@ import {
   Orbit,
   Grid,
   Box,
+  Download,
 } from "lucide-react";
 import dynamic from "next/dynamic";
+import type { UpdateCheckResult } from "@/lib/app-updater";
 import type { CharizardBranch } from "@/lib/catalog";
 import type { GardenMode } from "@/lib/plants";
 import type { WeatherState } from "@/lib/xp-engine";
@@ -124,6 +126,8 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
   } | null>(null);
   const [charizardBranchModalOpen, setCharizardBranchModalOpen] = useState(false);
   const [gpuInfo, setGpuInfo] = useState<{ tier: string; gpuName: string } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const forestListDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -155,6 +159,21 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
   useEffect(() => {
     refreshState().catch(() => {});
   }, [refreshState]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/updates/check", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: UpdateCheckResult | null) => {
+        if (active && data && data.updateAvailable) {
+          setUpdateInfo(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!state.activeSession) return;
@@ -227,6 +246,36 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
     }
   };
 
+  const handleSelectCompanionFromGarden = useCallback(async (itemId: string) => {
+    try {
+      const res = await fetch("/api/collection/equip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.state) {
+          setState(data.state as AppState);
+        }
+      }
+    } catch {
+      // ignore transient focus error
+    }
+  }, []);
+
+  const handleOpenExternalUrl = useCallback((url: string) => {
+    if (typeof window !== "undefined" && window.cloudGardenDesktop?.openExternal) {
+      window.cloudGardenDesktop.openExternal(url).catch(() => {
+        window.open(url, "_blank", "noopener,noreferrer");
+      });
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }, []);
+
   const effectiveTime = previewTime ?? autoTimeOfDay;
   const effectiveWeather = previewWeather ?? state.profile.weather;
   const isPreviewing = previewTime !== null || previewWeather !== null;
@@ -264,6 +313,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         activeBiomeId={state.profile.activeBiomeId}
         graphicsQuality={state.profile.graphicsQuality}
         activeCompanion={activeCompanion}
+        collection={state.collection}
         activePlant={activePlant}
         maturePlants={state.maturePlants}
         isStudying={isStudying}
@@ -271,8 +321,39 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         finisherSignal={finisherSignal}
         onFinisherFinished={() => setFinisherSignal(null)}
         onSelectMaturePlant={(p) => setSelectedMaturePlant(p)}
+        onSelectCompanion={handleSelectCompanionFromGarden}
         onGpuDetected={(info) => setGpuInfo(info)}
       />
+
+      {/* In-App Update Available Banner */}
+      {updateInfo && updateInfo.updateAvailable && !updateBannerDismissed && !finisherSignal && (
+        <div className="pointer-events-none fixed inset-x-0 top-20 z-30 flex justify-center px-4">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-[#38BDF8] bg-[#0F172A]/90 px-4 py-2 text-xs text-white shadow-xl backdrop-blur-md">
+            <span className="font-bold text-[#38BDF8]">
+              Có bản cập nhật mới v{updateInfo.latestVersion}
+            </span>
+            <span className="hidden text-slate-200 sm:inline">
+              Dữ liệu &amp; DB cũ tự động giữ nguyên và đồng bộ khi cài đè.
+            </span>
+            <button
+              type="button"
+              onClick={() => handleOpenExternalUrl(updateInfo.downloadUrl || updateInfo.releaseUrl)}
+              className="inline-flex min-h-[30px] items-center gap-1.5 rounded-xl bg-[#0284C7] px-3 font-bold text-white transition hover:bg-[#0369A1]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tải bản mới</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpdateBannerDismissed(true)}
+              aria-label="Ẩn thông báo cập nhật"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Cinematic 3D Finisher Cutscene Banner */}
       {finisherSignal && (
@@ -682,6 +763,9 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         sessionId={state.activeSession?.id ?? null}
         sessionStartedAt={state.activeSession?.startedAt ?? null}
         existingSubjects={state.subjects}
+        collection={state.collection}
+        activeCompanionId={state.profile.activeCompanionId}
+        defaultXpAllocationMode={state.profile.xpAllocationMode}
         onClose={() => setSubmitOpen(false)}
         onCompleted={handleSessionCompleted}
       />
