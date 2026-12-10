@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import * as THREE from "three";
 import { describe, it, expect } from "vitest";
 import {
   ANIME_CHARACTERS,
@@ -16,7 +18,14 @@ import {
   rollGacha,
 } from "@/lib/gacha-engine";
 import { PLANT_CATALOG } from "@/lib/plants";
-import { resolveCharacterGlb } from "@/lib/scene3d/animeCharacterFactory";
+import {
+  createAnimeCharacterRig,
+  resolveCharacterGlb,
+} from "@/lib/scene3d/animeCharacterFactory";
+import {
+  createFinisherCutscene,
+  resolveFinisherStageAnchor,
+} from "@/lib/scene3d/finisherCutscene";
 import {
   computeGroundCompanionSlots,
   isReservedGardenLandmark,
@@ -89,7 +98,7 @@ describe("gacha-engine & anime catalog", () => {
     expect(goku.stages.map((s) => s.name)).toEqual([
       "Super Saiyan 1",
       "Super Saiyan 3",
-      "Super Saiyan God",
+      "Super Saiyan 4",
       "Super Saiyan Blue",
       "Ultra Instinct",
     ]);
@@ -143,6 +152,8 @@ describe("gacha-engine & anime catalog", () => {
     }
 
     for (const char of ANIME_CHARACTERS) {
+      const charUrls: string[] = [];
+      const charHashes = new Set<string>();
       for (const lv of [1, 2, 3, 4, 5]) {
         const branches =
           char.id === "charizard" && lv === 5
@@ -150,13 +161,73 @@ describe("gacha-engine & anime catalog", () => {
             : ([null] as const);
         for (const branch of branches) {
           const spec = resolveCharacterGlb(char.id, lv, branch);
+          charUrls.push(spec.url);
           const absGlb = path.join(process.cwd(), "public", spec.url.replace(/^\//, ""));
           expect(fs.existsSync(absGlb), `Missing GLB ${absGlb}`).toBe(true);
-          const head = fs.readFileSync(absGlb).subarray(0, 4).toString("ascii");
+          const buf = fs.readFileSync(absGlb);
+          const head = buf.subarray(0, 4).toString("ascii");
           expect(head).toBe("glTF");
+          const sha = crypto.createHash("sha256").update(buf).digest("hex");
+          charHashes.add(sha);
         }
       }
+      const expectedDistinct = char.id === "charizard" ? 7 : 5;
+      expect(new Set(charUrls).size, `Duplicate GLB URL for ${char.id}`).toBe(expectedDistinct);
+      expect(charHashes.size, `Duplicate GLB binary SHA for ${char.id}`).toBe(expectedDistinct);
     }
+  });
+
+  it("anchors flying character finisher VFX at stage center instead of sky orbit", () => {
+    const localOrigin = new THREE.Vector3(0, 1.32, 0.62);
+    const anchored = resolveFinisherStageAnchor(localOrigin, true);
+    expect(anchored.x).toBeCloseTo(0, 5);
+    expect(anchored.y).toBeCloseTo(1.47, 5);
+    expect(anchored.z).toBeCloseTo(0.62, 5);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(0.6, 3.3, 7.8);
+    const target = new THREE.Vector3(0, 2.1, 0);
+
+    // Mock flying character rig initially stranded far away in sky orbit
+    const rig = createAnimeCharacterRig("goku", 5);
+    rig.root.position.set(7.4, 5.2, -6.1);
+    rig.root.rotation.set(0.3, 1.8, -0.4);
+    rig.root.updateMatrixWorld(true);
+
+    const modesSeen: string[] = [];
+    const origSetPose = rig.setPoseMode.bind(rig);
+    rig.setPoseMode = (mode, progress) => {
+      modesSeen.push(mode);
+      origSetPose(mode, progress);
+    };
+
+    const cutscene = createFinisherCutscene({
+      scene,
+      camera,
+      initialTarget: target,
+      itemId: "goku",
+      isFlying: true,
+      characterRig: rig,
+    });
+
+    // Advance into windup then strike
+    cutscene.update(0.4, camera, target);
+    cutscene.update(1.3, camera, target);
+
+    // Verify FX objects inside scene remain anchored near center stage (x~0, z<5), not at x=7.4, z=-6.1
+    const fxGroup = scene.children.find((c) => c instanceof THREE.Group);
+    expect(fxGroup).toBeDefined();
+    const beamGroup = fxGroup!.children.find((c) => c instanceof THREE.Group && c.visible);
+    expect(beamGroup).toBeDefined();
+    expect(Math.abs(beamGroup!.position.x)).toBeLessThan(1.0);
+    expect(beamGroup!.position.z).toBeGreaterThanOrEqual(0);
+    expect(beamGroup!.position.z).toBeLessThan(2.0);
+    expect(modesSeen).toContain("windup");
+    expect(modesSeen).toContain("strike");
+
+    cutscene.dispose();
+    rig.dispose();
   });
 
   it("assigns accurate sky flight profiles per character, evolution level, and Charizard branch", () => {

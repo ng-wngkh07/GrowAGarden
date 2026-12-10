@@ -196,8 +196,8 @@ export function GardenScene3D({
       };
     } else if (heroFlightProfile) {
       cameraTargetGoals.current = {
-        camPos: new THREE.Vector3(0.6, 3.3, 7.8),
-        targetPos: new THREE.Vector3(0, 2.1, 0),
+        camPos: new THREE.Vector3(0.7, 3.9, 10.2),
+        targetPos: new THREE.Vector3(0, 2.55, 0),
         dirty: true,
       };
     } else if (activeCompanion?.category === "character") {
@@ -262,6 +262,7 @@ export function GardenScene3D({
   const auxObjectsRef = useRef<THREE.Object3D[]>([]);
   const heroCharRigRef = useRef<AnimeCharacterRig | null>(null);
   const finisherRef = useRef<FinisherCutsceneHandle | null>(null);
+  const finisherItemIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -434,12 +435,27 @@ export function GardenScene3D({
       const t = clock.elapsedTime;
       const reduceMotion = reducedMotionQuery.matches;
 
+      const finisherRunning = Boolean(finisherRef.current);
       if (finisherRef.current) {
         controls.enabled = false;
+        const activeEntry =
+          charEntriesRef.current.find((e) => e.itemId === finisherItemIdRef.current) ??
+          charEntriesRef.current.find((e) => e.isHero);
+        if (activeEntry) {
+          activeEntry.rig.root.position.set(0, activeEntry.flight ? 0.15 : 0, 0);
+          activeEntry.rig.root.rotation.set(0, 0, 0);
+          activeEntry.rig.root.updateMatrixWorld(true);
+          if (activeEntry.flight) activeEntry.flight.shadowBlob.visible = false;
+          if (activeEntry.nameplate) activeEntry.nameplate.visible = false;
+        }
         const keepGoing = finisherRef.current.update(dt, camera, controls.target);
+        if (activeEntry) {
+          activeEntry.rig.update(t, dt);
+        }
         if (!keepGoing) {
           finisherRef.current.dispose();
           finisherRef.current = null;
+          finisherItemIdRef.current = null;
           controls.enabled = true;
           cameraTargetGoals.current.dirty = true;
           onFinisherFinishedRef.current();
@@ -468,38 +484,35 @@ export function GardenScene3D({
         for (const rig of rigsRef.current) {
           rig.update(t, totalWind, dt);
         }
-        const finisherRunning = Boolean(finisherRef.current);
         for (const entry of charEntriesRef.current) {
+          const isFinisherActor =
+            finisherRunning &&
+            (entry.itemId === finisherItemIdRef.current || entry.isHero);
+          if (isFinisherActor) continue;
+
           entry.rig.update(t, dt);
           if (entry.flight) {
-            if (finisherRunning && entry.isHero) {
-              entry.rig.root.position.set(0, 0.15, 0);
-              entry.rig.root.rotation.set(0, 0, 0);
-              entry.flight.shadowBlob.visible = false;
-              if (entry.nameplate) entry.nameplate.visible = false;
-            } else {
-              const u = ((t * entry.flight.profile.speed) / (Math.PI * 2) + entry.flight.phase) % 1;
-              const pose = sampleFlightPose(entry.flight.curve, u, entry.flight.profile.bankFactor);
-              entry.rig.root.position.copy(pose.position);
-              entry.rig.root.rotation.order = "YXZ";
-              entry.rig.root.rotation.set(pose.pitch, pose.yaw, pose.roll);
+            const u = ((t * entry.flight.profile.speed) / (Math.PI * 2) + entry.flight.phase) % 1;
+            const pose = sampleFlightPose(entry.flight.curve, u, entry.flight.profile.bankFactor);
+            entry.rig.root.position.copy(pose.position);
+            entry.rig.root.rotation.order = "YXZ";
+            entry.rig.root.rotation.set(pose.pitch, pose.yaw, pose.roll);
 
-              const groundY = getTerrainHeight(pose.position.x, pose.position.z);
-              const alt = Math.max(0.2, pose.position.y - groundY);
-              const blobScale = Math.max(0.55, 1.35 - alt * 0.08);
-              entry.flight.shadowBlob.visible = true;
-              entry.flight.shadowBlob.position.set(pose.position.x, groundY + 0.04, pose.position.z);
-              entry.flight.shadowBlob.scale.setScalar(blobScale);
-              const mat = entry.flight.shadowBlob.material as THREE.MeshBasicMaterial;
-              mat.opacity = Math.max(0.18, 0.72 - alt * 0.06);
-              if (entry.nameplate) {
-                entry.nameplate.visible = true;
-                entry.nameplate.position.set(
-                  pose.position.x,
-                  pose.position.y + (entry.nameplateHeight ?? 2.55),
-                  pose.position.z
-                );
-              }
+            const groundY = getTerrainHeight(pose.position.x, pose.position.z);
+            const alt = Math.max(0.2, pose.position.y - groundY);
+            const blobScale = Math.max(0.55, 1.35 - alt * 0.08);
+            entry.flight.shadowBlob.visible = true;
+            entry.flight.shadowBlob.position.set(pose.position.x, groundY + 0.04, pose.position.z);
+            entry.flight.shadowBlob.scale.setScalar(blobScale);
+            const mat = entry.flight.shadowBlob.material as THREE.MeshBasicMaterial;
+            mat.opacity = Math.max(0.18, 0.72 - alt * 0.06);
+            if (entry.nameplate) {
+              entry.nameplate.visible = true;
+              entry.nameplate.position.set(
+                pose.position.x,
+                pose.position.y + (entry.nameplateHeight ?? 2.55),
+                pose.position.z
+              );
             }
           }
         }
@@ -807,7 +820,7 @@ export function GardenScene3D({
       scene.add(shadowBlob);
 
       let flyPlate: THREE.Sprite | null = null;
-      const flyPlateHeight = 2.6;
+      const flyPlateHeight = 2.45;
       if (!forceSilhouette) {
         flyPlate = createFloatingNameplate(comp.item.name, `Lv.${comp.level}/5 · Đang bay`, {
           isHero,
@@ -903,15 +916,43 @@ export function GardenScene3D({
     const scene = sceneRef.current;
     const camera = cameraRef.current;
     const controls = controlsRef.current;
-    if (!scene || !camera || !controls || !finisherSignal) return;
+    if (!scene || !camera || !controls) return;
+
+    if (!finisherSignal) {
+      finisherRef.current?.dispose();
+      finisherRef.current = null;
+      finisherItemIdRef.current = null;
+      controls.enabled = true;
+      return;
+    }
+
     finisherRef.current?.dispose();
+    finisherItemIdRef.current = finisherSignal.event.itemId;
+
+    const finisherEntry =
+      charEntriesRef.current.find((e) => e.itemId === finisherSignal.event.itemId) ??
+      charEntriesRef.current.find((e) => e.isHero) ??
+      null;
+
+    if (finisherEntry) {
+      finisherEntry.rig.root.position.set(0, finisherEntry.flight ? 0.15 : 0, 0);
+      finisherEntry.rig.root.rotation.set(0, 0, 0);
+      finisherEntry.rig.root.updateMatrixWorld(true);
+      if (finisherEntry.flight) finisherEntry.flight.shadowBlob.visible = false;
+      if (finisherEntry.nameplate) finisherEntry.nameplate.visible = false;
+    }
+
     finisherRef.current = createFinisherCutscene({
       scene,
       camera,
       initialTarget: controls.target,
       itemId: finisherSignal.event.itemId,
       evolutionBranch: finisherSignal.event.evolutionBranch,
-      characterRig: heroCharRigRef.current,
+      isFlying: Boolean(finisherEntry?.flight),
+      characterRig: finisherEntry?.rig ?? heroCharRigRef.current,
+      getCharacterRig: () =>
+        charEntriesRef.current.find((e) => e.itemId === finisherSignal.event.itemId)?.rig ??
+        heroCharRigRef.current,
     });
   }, [finisherSignal]);
 

@@ -32,6 +32,7 @@ import {
   getEffectiveFlightProfile,
   type CharizardBranch,
 } from "@/lib/catalog";
+import { getStageThresholds } from "@/lib/plants";
 import type { GraphicsQuality } from "@/lib/db";
 import type { FinisherEvent, SerializedCollectionItem } from "@/lib/types";
 import type { WeatherState } from "@/lib/xp-engine";
@@ -107,16 +108,11 @@ export function Showcase3DStudio({
   };
 
   const stageInfo = useMemo(() => {
+    const thresholds = getStageThresholds(currentItem.xpRequired);
     const xpAtLevel =
       level >= 5
         ? currentItem.xpRequired
-        : level === 4
-          ? Math.round(currentItem.xpRequired * 0.72)
-          : level === 3
-            ? Math.round(currentItem.xpRequired * 0.46)
-            : level === 2
-              ? Math.round(currentItem.xpRequired * 0.26)
-              : 0;
+        : thresholds[Math.max(0, Math.min(4, level - 1))];
     return getCompanionStageInfo(
       currentItem,
       xpAtLevel,
@@ -151,10 +147,11 @@ export function Showcase3DStudio({
     if (!ensembleMode) return undefined;
     return ANIME_CHARACTERS.map((charItem) => {
       const branch = charItem.id === "charizard" && level >= 5 ? charizardBranch : null;
+      const thresholds = getStageThresholds(charItem.xpRequired);
       const xp =
         level >= 5
           ? charItem.xpRequired
-          : Math.round(charItem.xpRequired * ([0, 0.26, 0.46, 0.72, 1][level - 1] ?? 0));
+          : thresholds[Math.max(0, Math.min(4, level - 1))];
       const info = getCompanionStageInfo(charItem, xp, branch);
       return {
         id: `ensemble-${charItem.id}`,
@@ -194,7 +191,6 @@ export function Showcase3DStudio({
   const handleTriggerFinisher = () => {
     if (currentItem.category !== "character") return;
     setSilhouette(false);
-    setLevel(5);
     setFinisherSignal({
       key: Date.now(),
       event: {
@@ -202,7 +198,7 @@ export function Showcase3DStudio({
         category: "character",
         name: currentItem.name,
         finisherName: currentItem.finisherName ?? "Tuyệt Chiêu 3D",
-        evolutionBranch: currentItem.id === "charizard" ? charizardBranch : null,
+        evolutionBranch: currentItem.id === "charizard" && level >= 5 ? charizardBranch : null,
       },
     });
   };

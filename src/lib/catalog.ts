@@ -80,7 +80,7 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     stages: [
       { level: 1, name: "Super Saiyan 1", description: "Tóc vàng dựng đứng, hào quang ki vàng rực." },
       { level: 2, name: "Super Saiyan 3", description: "Mái tóc vàng dài quá lưng, vòng điện tử khí bao quanh." },
-      { level: 3, name: "Super Saiyan God", description: "Tóc đỏ rực thanh thoát cùng ngọn lửa thần linh." },
+      { level: 3, name: "Super Saiyan 4", description: "Hình thái khỉ vĩ đại nguyên thủy với lông đỏ rực và tóc đen hoang dã." },
       { level: 4, name: "Super Saiyan Blue", description: "Tóc xanh lam phát sáng, kiểm soát khí thần tuyệt đối." },
       { level: 5, name: "Ultra Instinct", description: "Tóc bạc ánh kim cùng hào quang ngân hà vô cực." },
     ],
@@ -170,8 +170,8 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     stages: [
       { level: 1, name: "Pichu Khởi Nguyên", description: "Hình dáng nhỏ nhắn với tia điện tí tách quanh má." },
       { level: 2, name: "Pikachu Chiến Đấu", description: "Đuôi tia sét sắc nét, sẵn sàng bật nhảy." },
-      { level: 3, name: "Tốc Độ Điện (Volt Tackle)", description: "Vệt điện vàng bao quanh tốc độ cao." },
-      { level: 4, name: "Z-Power Pikashunium", description: "Hào quang Z-Ring vàng chói rực lửa điện." },
+      { level: 3, name: "Raichu Điện Quang", description: "Tiến hóa Raichu uy lực với đuôi sét dài phóng điện." },
+      { level: 4, name: "Alolan Raichu (Lướt Sét)", description: "Biến thể Alola lướt sóng điện tâm linh bằng đuôi vàng." },
       { level: 5, name: "Gigantamax Pikachu", description: "Phóng đại uy nghi cùng 3 vòng mây bão đỏ quanh đuôi sét." },
     ],
   },
@@ -205,7 +205,7 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     ],
     stages: [
       { level: 1, name: "Charmander (Lửa Nhỏ)", description: "Thằn lằn lửa nhỏ với ngọn lửa đuôi nhỏ ấm áp." },
-      { level: 2, name: "Charmander Cấp 2 (Lửa Lớn)", description: "Ngọn lửa ở đuôi bùng to gấp đôi, rực sáng mạnh mẽ." },
+      { level: 2, name: "Charmander Ánh Kim (Lửa Lớn)", description: "Sắc vàng ánh kim hiếm có cùng ngọn lửa đuôi bùng to gấp đôi." },
       { level: 3, name: "Charmeleon", description: "Sắc đỏ thẫm hung dũng cùng sừng đầu và lửa đuôi cao." },
       { level: 4, name: "Charizard", description: "Đôi cánh rồng sải rộng uy phong và hơi thở lửa." },
       { level: 5, name: "Tiến Hóa Tối Thượng (X / Y / G-Max)", description: "Tự chọn nhánh Mega X, Mega Y hoặc Gigantamax." },
@@ -295,9 +295,9 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
     },
     stages: [
       { level: 1, name: "Genin Konoha", description: "Bộ đồ cam xanh đặc trưng với băng trán Làng Lá." },
-      { level: 2, name: "Áo Choàng Cửu Vĩ", description: "Chakra đỏ cam bùng cháy cùng 3 đuôi hồ ly." },
-      { level: 3, name: "Tiên Nhân Thuật", description: "Áo choàng đỏ đen Hokage và đôi mắt Tiên Nhân." },
-      { level: 4, name: "Kurama Link Mode", description: "Toàn thân phát sáng vàng rực chakra lục đạo." },
+      { level: 2, name: "Naruto Shippuden", description: "Trang phục thiếu niên cam đen năng động cùng Rasengan." },
+      { level: 3, name: "Tiên Nhân Thuật (Sage Mode)", description: "Áo choàng đỏ đen và đôi mắt Tiên Nhân Diệu Mộc Sơn." },
+      { level: 4, name: "Hokage Đệ Thất", description: "Áo choàng Hokage Đệ Thất uy nghiêm bảo vệ Làng Lá." },
       { level: 5, name: "Baryon Mode", description: "Áo choàng lửa đỏ cam với 9 dải đuôi chakra huyền thoại." },
     ],
   },
@@ -324,11 +324,11 @@ export const ANIME_CHARACTERS: CatalogItem[] = [
       bankFactor: 0.18,
     },
     stages: [
-      { level: 1, name: "Chú Thuật Sư Đặc Cấp", description: "Băng bịt mắt đen và đồng phục chú thuật." },
-      { level: 2, name: "Lục Nhãn Thức Tỉnh", description: "Mở lộ đôi mắt xanh phát sáng, hào quang vô hạ hạn." },
-      { level: 3, name: "Thuật Thức: Thương", description: "Cầu lực hút xanh lam xoay quanh lòng bàn tay." },
-      { level: 4, name: "Thuật Thức: Hách", description: "Song cầu xanh - đỏ cân bằng trước ngực." },
-      { level: 5, name: "Vô Lượng Không Xứ", description: "Vòng không gian tím đen xoay quanh đầy sao vũ trụ." },
+      { level: 1, name: "Gojo Thiếu Niên (Kính Râm)", description: "Kính râm tròn thời Cao chuyên Chú thuật." },
+      { level: 2, name: "Chú Thuật Sư Bịt Mắt", description: "Băng bịt mắt đen và đồng phục chú thuật đặc cấp." },
+      { level: 3, name: "Lục Nhãn · Thuật Thức: Thương", description: "Tháo băng bịt mắt lộ Lục Nhãn xanh rực, điều khiển cầu lực hút Thương." },
+      { level: 4, name: "Shinjuku · Song Cực Thương & Hách", description: "Áo haori trắng Shinjuku cùng song cầu Xanh - Đỏ xoay cân bằng." },
+      { level: 5, name: "Vô Lượng Không Xứ (Unlimited Void)", description: "Tóc bạc buông xõa, áo choàng tím vũ trụ và vòng Lãnh Địa Vô Lượng Không Xứ." },
     ],
   },
   {

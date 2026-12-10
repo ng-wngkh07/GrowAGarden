@@ -19,9 +19,9 @@
 
 ### Download & Run
 
-- **Direct Downloads (Latest Release `v2.2.1`)** — [All Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest):
-  - **macOS (Apple Silicon)** — [Download `.dmg` Installer](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden-2.2.1-arm64.dmg) · [Download `.zip` Archive](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden-2.2.1-arm64-mac.zip)
-  - **Windows (x64)** — [Download `.exe` Installer (Setup)](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden.Setup.2.2.1.exe) · [Download Portable `.exe`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden.2.2.1.exe)
+- **Direct Downloads (Latest Release `v2.3.0`)** — [All Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest):
+  - **macOS (Apple Silicon)** — [Download `.dmg` Installer](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden-2.3.0-arm64.dmg) · [Download `.zip` Archive](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden-2.3.0-arm64-mac.zip)
+  - **Windows (x64)** — [Download `.exe` Installer (Setup)](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden.Setup.2.3.0.exe) · [Download Portable `.exe`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden.2.3.0.exe)
 - **macOS First Launch (macOS 15+ / 26+ Gatekeeper — one-time setup)**:
   Because this open-source build uses free ad-hoc signing (not paid Apple Notarization):
   1. Drag **Cloud Garden.app** into **Applications** and eject the `.dmg` disk image.
@@ -52,9 +52,9 @@
 
 ### Tải về & Phát triển
 
-- **Link tải trực tiếp (`v2.2.1`)** — [Trang GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest):
-  - **macOS (Apple Silicon)** — [Tải bộ cài `.dmg`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden-2.2.1-arm64.dmg) · [Tải bản `.zip`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden-2.2.1-arm64-mac.zip)
-  - **Windows (x64)** — [Tải bộ cài `.exe` (Setup)](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden.Setup.2.2.1.exe) · [Tải bản chạy ngay `.exe`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.2.1/Cloud.Garden.2.2.1.exe)
+- **Link tải trực tiếp (`v2.3.0`)** — [Trang GitHub Releases](https://github.com/ng-wngkh07/GrowAGarden/releases/latest):
+  - **macOS (Apple Silicon)** — [Tải bộ cài `.dmg`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden-2.3.0-arm64.dmg) · [Tải bản `.zip`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden-2.3.0-arm64-mac.zip)
+  - **Windows (x64)** — [Tải bộ cài `.exe` (Setup)](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden.Setup.2.3.0.exe) · [Tải bản chạy ngay `.exe`](https://github.com/ng-wngkh07/GrowAGarden/releases/download/v2.3.0/Cloud.Garden.2.3.0.exe)
 - **Hướng dẫn mở lần đầu trên macOS (macOS 15+ / 26+ — chỉ làm 1 lần duy nhất)**:
   Do bản mã nguồn mở miễn phí dùng chữ ký ad-hoc (chưa qua Apple Notarization trả phí):
   1. Kéo **Cloud Garden.app** vào thư mục **Applications** và nhấn **Eject** ổ đĩa `.dmg`.

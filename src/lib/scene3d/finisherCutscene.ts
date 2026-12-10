@@ -8,6 +8,21 @@ export interface FinisherCutsceneHandle {
 }
 
 const FINISHER_DURATION = 5.6;
+const WINDUP_END = 1.35;
+const STRIKE_END = 2.15;
+const FOLLOW_END = 4.45;
+
+/**
+ * Computes the deterministic stage-center attack anchor for a finisher cutscene.
+ * Flying characters are staged at (0, 0.15, 0) during finishers, so VFX must
+ * anchor to the stage origin rather than reading a stale sky-orbit world matrix.
+ */
+export function resolveFinisherStageAnchor(
+  localAttackOrigin: THREE.Vector3,
+  isFlying: boolean
+): THREE.Vector3 {
+  return new THREE.Vector3(0, isFlying ? 0.15 : 0, 0).add(localAttackOrigin);
+}
 
 function createEnergyShaderMaterial(colorHex: string, coreHex = "#FFFFFF"): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -131,15 +146,33 @@ export function createFinisherCutscene(options: {
   initialTarget: THREE.Vector3;
   itemId: string;
   evolutionBranch?: CharizardBranch | null;
+  isFlying?: boolean;
   characterRig: AnimeCharacterRig | null;
+  getCharacterRig?: () => AnimeCharacterRig | null;
 }): FinisherCutsceneHandle {
-  const { scene, camera, initialTarget, itemId, evolutionBranch, characterRig } = options;
+  const {
+    scene,
+    camera,
+    initialTarget,
+    itemId,
+    evolutionBranch,
+    isFlying = false,
+    characterRig,
+    getCharacterRig,
+  } = options;
+
+  const getRig = () => getCharacterRig?.() ?? characterRig;
 
   const preCamPos = camera.position.clone();
   const preTarget = initialTarget.clone();
   const preFov = camera.fov;
 
-  const anchor = characterRig ? characterRig.getAttackAnchor() : new THREE.Vector3(0, 1.25, 0.58);
+  const initialRig = getRig();
+  const localOrigin = initialRig
+    ? initialRig.getLocalAttackOrigin()
+    : new THREE.Vector3(0, 1.25, 0.58);
+  const anchor = resolveFinisherStageAnchor(localOrigin, isFlying);
+
   const fxGroup = new THREE.Group();
   scene.add(fxGroup);
 
@@ -147,6 +180,7 @@ export function createFinisherCutscene(options: {
   let disposed = false;
 
   const isBlueFire = itemId === "charizard" && evolutionBranch === "mega-x";
+  const isSwordsman = itemId === "ichigo" || itemId === "asta" || itemId === "tanjiro";
   const primaryCol =
     itemId === "goku" || itemId === "doraemon"
       ? "#38BDF8"
@@ -168,16 +202,52 @@ export function createFinisherCutscene(options: {
   flashLight.position.copy(anchor).add(new THREE.Vector3(0, 0.4, 0.8));
   fxGroup.add(flashLight);
 
-  // Charge core sphere + Gojo dual Red/Blue convergence orbs
+  // Character-specific charge position (never a generic chest orb on swordsmen or Gojo)
+  const chargeAnchor = anchor.clone();
+  if (itemId === "goku") {
+    chargeAnchor.set(anchor.x + 0.42, anchor.y - 0.24, anchor.z - 0.34);
+  } else if (itemId === "naruto") {
+    chargeAnchor.set(anchor.x + 0.28, anchor.y + 0.92, anchor.z - 0.14);
+  } else if (itemId === "luffy") {
+    chargeAnchor.set(anchor.x + 0.32, anchor.y + 1.15, anchor.z - 0.12);
+  } else if (isSwordsman) {
+    chargeAnchor.set(anchor.x + 0.42, anchor.y + 0.58, anchor.z - 0.16);
+  }
+
   const chargeMat = new THREE.MeshBasicMaterial({
     color: primaryCol,
     transparent: true,
     opacity: 0.9,
     blending: THREE.AdditiveBlending,
   });
-  const chargeCore = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 18), chargeMat);
-  chargeCore.position.copy(anchor);
+  const chargeCore = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 18), chargeMat);
+  chargeCore.position.copy(chargeAnchor);
+  // Gojo uses Red+Blue orbs; swordsmen use blade-edge crescent aura instead of a chest ball
+  if (itemId === "gojo" || isSwordsman) {
+    chargeCore.visible = false;
+  }
   fxGroup.add(chargeCore);
+
+  // Swordsman windup blade aura + sweeping 3D sword-slash arc ribbon during strike
+  const swordArcGroup = new THREE.Group();
+  swordArcGroup.position.set(0, anchor.y, 0.22);
+  swordArcGroup.visible = false;
+  fxGroup.add(swordArcGroup);
+
+  const shaderMats: THREE.ShaderMaterial[] = [];
+  if (isSwordsman) {
+    const slashCol =
+      itemId === "asta" ? "#DC2626" : itemId === "tanjiro" ? "#F97316" : "#38BDF8";
+    const slashMat = createEnergyShaderMaterial(slashCol, "#FEF08A");
+    shaderMats.push(slashMat);
+    const arcGeo = buildCrescentBladeGeometry(2.35, 0.65);
+    const arc1 = new THREE.Mesh(arcGeo, slashMat);
+    arc1.rotation.z = 0.48;
+    const arc2 = new THREE.Mesh(arcGeo, slashMat);
+    arc2.rotation.z = -0.35;
+    arc2.scale.setScalar(0.88);
+    swordArcGroup.add(arc1, arc2);
+  }
 
   let blueOrb: THREE.Mesh | null = null;
   let redOrb: THREE.Mesh | null = null;
@@ -218,7 +288,6 @@ export function createFinisherCutscene(options: {
   beamGroup.visible = false;
   fxGroup.add(beamGroup);
 
-  const shaderMats: THREE.ShaderMaterial[] = [];
   const spiralRings: THREE.Mesh[] = [];
   const subBolts: THREE.Mesh[] = [];
 
@@ -241,7 +310,6 @@ export function createFinisherCutscene(options: {
     const coreMat = createEnergyShaderMaterial("#FFFFFF", "#E0F2FE");
     shaderMats.push(outerMat, coreMat);
 
-    // Cylinder default axis is Y -> rotate X by +PI/2 so +Y points strictly along +Z
     const beamLen = 15;
     const outerGeo = new THREE.CylinderGeometry(0.42, 0.58, beamLen, 28, 8, true);
     outerGeo.translate(0, beamLen / 2 + 0.45, 0);
@@ -270,7 +338,6 @@ export function createFinisherCutscene(options: {
       spiralRings.push(ring);
     }
   } else if (itemId === "doraemon") {
-    // Anywhere Door slightly offset left-back so it stays nicely composed in frame
     const doorGroup = new THREE.Group();
     const frameMat = new THREE.MeshStandardMaterial({ color: "#EC4899", roughness: 0.35 });
     const portalMat = createEnergyShaderMaterial("#F472B6", "#FFFFFF");
@@ -288,7 +355,6 @@ export function createFinisherCutscene(options: {
     doorGroup.rotation.y = 0.4;
     fxGroup.add(doorGroup);
 
-    // Air Cannon pressure vortex rings firing along +Z
     for (let i = 0; i < 7; i++) {
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(0.32 + i * 0.2, 0.055, 12, 36),
@@ -306,11 +372,11 @@ export function createFinisherCutscene(options: {
   } else if (itemId === "pikachu") {
     const startCloud = new THREE.Vector3(0, 7.8, 3.8);
     const targetGround = new THREE.Vector3(0, -anchor.y + 0.1, 4.2);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const offset = new THREE.Vector3(
-        Math.cos((i / 6) * Math.PI * 2) * 1.15,
+        Math.cos((i / 8) * Math.PI * 2) * 1.25,
         0,
-        Math.sin((i / 6) * Math.PI * 2) * 1.15
+        Math.sin((i / 8) * Math.PI * 2) * 1.25
       );
       const boltGeo = buildZigzagBolt(
         startCloud.clone().add(offset.clone().multiplyScalar(0.5)),
@@ -331,7 +397,7 @@ export function createFinisherCutscene(options: {
       subBolts.push(bolt);
     }
     const impactRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.75, 0.09, 10, 40),
+      new THREE.TorusGeometry(1.85, 0.09, 10, 40),
       new THREE.MeshBasicMaterial({ color: "#FACC15", blending: THREE.AdditiveBlending, transparent: true })
     );
     impactRing.rotation.x = Math.PI / 2;
@@ -450,19 +516,19 @@ export function createFinisherCutscene(options: {
     beamGroup.add(dragonMesh);
   }
 
-  // Camera director keyframes (always framing character clearly, beam projecting +Z diagonally)
-  const chargeCam = new THREE.Vector3(-1.65, 1.35, 3.55);
-  const chargeLook = new THREE.Vector3(0, 1.25, 0.15);
-  const actionCam = new THREE.Vector3(5.05, 2.45, 6.15);
-  const actionLook = new THREE.Vector3(0, 1.25, 3.05);
+  const chargeCam = new THREE.Vector3(-1.85, 1.6, 4.25);
+  const chargeLook = new THREE.Vector3(0, 1.38, 0.15);
+  const actionCam = new THREE.Vector3(5.45, 2.8, 7.1);
+  const actionLook = new THREE.Vector3(0, 1.4, 2.8);
 
   return {
     update(dt, cam, targetOut) {
       if (disposed) return false;
       elapsed += dt;
+      const rig = getRig();
 
       if (elapsed >= FINISHER_DURATION) {
-        characterRig?.setPoseMode("idle");
+        rig?.setPoseMode("idle", 0);
         cam.position.copy(preCamPos);
         targetOut.copy(preTarget);
         cam.fov = preFov;
@@ -470,38 +536,40 @@ export function createFinisherCutscene(options: {
         return false;
       }
 
-      // Phase 1: Charge & convergence (0 -> 1.35s)
-      if (elapsed < 1.35) {
-        const k = elapsed / 1.35;
+      if (elapsed < WINDUP_END) {
+        // Phase 1: Windup & convergence (0 -> 1.35s)
+        const k = elapsed / WINDUP_END;
         const ease = 1 - Math.pow(1 - k, 3);
-        characterRig?.setPoseMode("charge");
+        rig?.setPoseMode("windup", k);
 
         cam.position.lerpVectors(preCamPos, chargeCam, ease);
         targetOut.lerpVectors(preTarget, chargeLook, ease);
         cam.fov = THREE.MathUtils.lerp(preFov, 36, ease);
         cam.updateProjectionMatrix();
 
-        chargeCore.visible = true;
-        chargeCore.scale.setScalar(0.25 + k * 0.95);
+        if (itemId !== "gojo" && !isSwordsman) {
+          chargeCore.visible = true;
+          chargeCore.scale.setScalar(0.25 + k * 0.95);
+        }
+        swordArcGroup.visible = false;
         flashLight.intensity = k * 1.4;
 
         if (blueOrb && redOrb) {
           const sep = (1 - ease) * 1.45;
           blueOrb.visible = true;
           redOrb.visible = true;
-          blueOrb.position.set(anchor.x - sep, anchor.y + 0.15, anchor.z);
-          redOrb.position.set(anchor.x + sep, anchor.y + 0.15, anchor.z);
+          blueOrb.position.set(anchor.x - sep, anchor.y + 0.45, anchor.z);
+          redOrb.position.set(anchor.x + sep, anchor.y + 0.45, anchor.z);
         }
 
-        // Sparks spiral inward into anchor
         for (let i = 0; i < sparkCount; i++) {
           const st = sparkStates[i];
           const r = st.radius * (1 - k * 0.72);
           const a = st.angle + elapsed * st.speed;
           dummy.position.set(
-            anchor.x + Math.cos(a) * r,
-            anchor.y + Math.sin(elapsed * 5 + i) * 0.55,
-            anchor.z + Math.sin(a) * r
+            chargeAnchor.x + Math.cos(a) * r,
+            chargeAnchor.y + Math.sin(elapsed * 5 + i) * 0.55,
+            chargeAnchor.z + Math.sin(a) * r
           );
           dummy.scale.setScalar(0.6 + k * 0.8);
           dummy.updateMatrix();
@@ -509,17 +577,33 @@ export function createFinisherCutscene(options: {
         }
         sparksMesh.instanceMatrix.needsUpdate = true;
       } else {
-        // Phase 2 & 3 & 4: Fire along +Z (1.35 -> 5.6s)
-        const fireT = elapsed - 1.35;
-        const activeDur = FINISHER_DURATION - 1.35;
+        // Phases 2, 3, 4: Strike (1.35..2.15), Follow (2.15..4.45), Recover (4.45..5.6)
+        const fireT = elapsed - WINDUP_END;
+        const activeDur = FINISHER_DURATION - WINDUP_END;
         const p = Math.min(1, fireT / activeDur);
         const fade = p > 0.78 ? Math.max(0, 1 - (p - 0.78) / 0.22) : 1;
 
-        characterRig?.setPoseMode("finisher");
+        if (elapsed < STRIKE_END) {
+          rig?.setPoseMode("strike", (elapsed - WINDUP_END) / (STRIKE_END - WINDUP_END));
+        } else if (elapsed < FOLLOW_END) {
+          rig?.setPoseMode("follow", (elapsed - STRIKE_END) / (FOLLOW_END - STRIKE_END));
+        } else {
+          rig?.setPoseMode("recover", (elapsed - FOLLOW_END) / (FINISHER_DURATION - FOLLOW_END));
+        }
+
         chargeCore.visible = false;
         if (blueOrb && redOrb) {
           blueOrb.visible = false;
           redOrb.visible = false;
+        }
+
+        if (isSwordsman && elapsed < FOLLOW_END) {
+          const swingK = Math.min(1, (elapsed - WINDUP_END) / 0.85);
+          swordArcGroup.visible = true;
+          swordArcGroup.rotation.y = THREE.MathUtils.lerp(-1.2, 1.35, swingK);
+          swordArcGroup.scale.setScalar(0.95 + swingK * 0.35);
+        } else {
+          swordArcGroup.visible = false;
         }
 
         beamGroup.visible = true;
@@ -529,14 +613,12 @@ export function createFinisherCutscene(options: {
         (groundShockwave.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.72 * fade * (1 - p * 0.65));
         flashLight.intensity = 1.4 * fade;
 
-        // Update energy shaders
         for (const sm of shaderMats) {
           sm.uniforms.uTime.value = elapsed;
           sm.uniforms.uProgress.value = Math.min(1, fireT * 2.4);
           sm.uniforms.uFade.value = fade;
         }
 
-        // Animate specific attack trajectories strictly along +Z
         if (itemId === "ichigo" || itemId === "asta" || itemId === "naruto" || itemId === "gojo") {
           beamGroup.position.set(anchor.x, anchor.y, anchor.z + Math.min(8.5, fireT * 4.2));
           if (itemId === "naruto") {
@@ -552,6 +634,9 @@ export function createFinisherCutscene(options: {
         } else if (itemId === "goku" || itemId === "charizard") {
           const beamGrow = Math.min(1, fireT * 3.8);
           beamGroup.scale.set(fade * 0.9 + 0.1, fade * 0.9 + 0.1, beamGrow);
+          if (itemId === "charizard") {
+            beamGroup.rotation.y = Math.sin(fireT * 4.5) * 0.26;
+          }
           spiralRings.forEach((r, idx) => {
             r.rotation.z = elapsed * (idx % 2 === 0 ? 5 : -5);
           });
@@ -560,7 +645,6 @@ export function createFinisherCutscene(options: {
           beamGroup.position.set(anchor.x, THREE.MathUtils.lerp(4.2, 0.15, slam), anchor.z);
         }
 
-        // Sparks jet forward along +Z beam path
         for (let i = 0; i < sparkCount; i++) {
           const st = sparkStates[i];
           const zTravel = ((elapsed * st.speed * 1.4 + st.zOff) % 14.0);
@@ -575,21 +659,19 @@ export function createFinisherCutscene(options: {
         }
         sparksMesh.instanceMatrix.needsUpdate = true;
 
-        // Camera sweep & smooth return in Phase 4
-        if (elapsed < 4.45) {
-          const sweepT = Math.min(1, (elapsed - 1.35) / 0.85);
+        if (elapsed < FOLLOW_END) {
+          const sweepT = Math.min(1, (elapsed - WINDUP_END) / 0.85);
           const sweepEase = 1 - Math.pow(1 - sweepT, 3);
           cam.position.lerpVectors(chargeCam, actionCam, sweepEase);
           targetOut.lerpVectors(chargeLook, actionLook, sweepEase);
           cam.fov = THREE.MathUtils.lerp(36, 42, sweepEase);
 
-          // Damped impact shake (strongest right after burst)
-          const shakeAmp = Math.max(0, 0.11 * (1 - (elapsed - 1.35) / 2.2));
+          const shakeAmp = Math.max(0, 0.11 * (1 - (elapsed - WINDUP_END) / 2.2));
           cam.position.x += Math.sin(elapsed * 52) * shakeAmp;
           cam.position.y += Math.cos(elapsed * 46) * shakeAmp * 0.7;
           cam.updateProjectionMatrix();
         } else {
-          const retT = (elapsed - 4.45) / (FINISHER_DURATION - 4.45);
+          const retT = (elapsed - FOLLOW_END) / (FINISHER_DURATION - FOLLOW_END);
           const retEase = retT * retT * (3 - 2 * retT);
           cam.position.lerpVectors(actionCam, preCamPos, retEase);
           targetOut.lerpVectors(actionLook, preTarget, retEase);
@@ -603,7 +685,7 @@ export function createFinisherCutscene(options: {
     },
     dispose() {
       disposed = true;
-      characterRig?.setPoseMode("idle");
+      getRig()?.setPoseMode("idle", 0);
       scene.remove(fxGroup);
       fxGroup.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
