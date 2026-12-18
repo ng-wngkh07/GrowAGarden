@@ -76,6 +76,6 @@ const keys = [...variants].sort((a,b) => b[1] - a[1]).map(([key]) => key);
 const data = "[\n  " + keys.join(",\n  ") + "\n]\n";
 const target = "src/lib/scene3d/characterShaders.json";
 if (process.argv.includes("--check")) {
-  if (fs.readFileSync(target,"utf8") !== data) throw new Error("Run node scripts/character-shaders.mjs");
+  if (fs.readFileSync(target,"utf8").replace(/\r\n/g,"\n") !== data) throw new Error("Run node scripts/character-shaders.mjs");
 } else fs.writeFileSync(target, data);
 console.log(keys.length, "shader variants");
