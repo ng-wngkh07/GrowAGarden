@@ -166,18 +166,25 @@ export function Preview3DStage({
         scene.add(subject);
         fitCameraToSubject();
 
-        const clock = new THREE.Clock();
+        let visible = false, last = 0, elapsed = 0;
+        const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
+        observer.observe(container);
         let rafId = 0;
         const animate = () => {
           rafId = window.requestAnimationFrame(animate);
-          const dt = Math.min(clock.getDelta(), 0.05);
-          if (updateRig) updateRig(clock.elapsedTime, dt);
+          const now = performance.now();
+          if (!visible || document.hidden || now-last < (interactive ? 15 : 40)) return;
+          const dt = Math.min((now-last)/1000, 0.05);
+          last = now;
+          elapsed += dt;
+          if (updateRig) updateRig(elapsed, dt);
           controls.update();
           renderer.render(scene, camera);
         };
         animate();
 
         cleanupFn = () => {
+          observer.disconnect();
           window.cancelAnimationFrame(rafId);
           controls.dispose();
           if (disposeRig) disposeRig();

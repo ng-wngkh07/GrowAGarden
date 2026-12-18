@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Cloud Garden · Buổi học tiếp theo",
+  "description": "Xem lịch từ Agent Học Tập và hẹn giờ tập trung ngoại tuyến.",
+  "version": "3.0.0",
+  "action": {"default_title": "Vườn Mây", "default_popup": "garden.html"}
+}

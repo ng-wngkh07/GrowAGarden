@@ -1,5 +1,7 @@
 "use client";
 
+import { WeeklyExchange } from "./WeeklyExchange";
+import { sessionCsv } from "@/lib/studyExchange";
 import { useEffect, useRef } from "react";
 import { X, BookOpen, Sparkles, Flame, Clock } from "lucide-react";
 import type { AppState } from "@/lib/types";
@@ -51,6 +53,16 @@ export function SessionHistoryDialog({ open, state, onClose }: SessionHistoryDia
       </div>
 
       <div className="space-y-5 p-6">
+        {open && <WeeklyExchange />}
+        {state.recentSessions.length > 0 && (
+          <div className="text-sm text-[#475D51]">
+            <a className="font-semibold text-[#1E6B45] underline" download="cloud-garden.csv"
+              href={"data:text/csv;charset=utf-8," + encodeURIComponent(sessionCsv(state.recentSessions))}>
+              Xuất {state.recentSessions.length} phiên gần nhất cho DataFlow
+            </a>
+            <p>CSV gồm thời điểm bắt đầu, số phút, XP, số môn và số minh chứng.</p>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-2xl bg-[#F3F6F3] p-3.5">
             <div className="flex items-center gap-1 text-xs text-[#475D51]">

@@ -1,3 +1,5 @@
+import { prepareDesktopAssets } from "./desktop-assets.mjs";
+import { packCharacters } from "./character-packs.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -44,7 +46,7 @@ function collectPackageTree(pkgName, rootNodeModules, destNodeModules, visited) 
   }
 }
 
-function main() {
+async function main() {
   const serverEntry = path.join(standaloneDir, "server.js");
   if (!fs.existsSync(serverEntry)) {
     throw new Error(
@@ -120,7 +122,12 @@ function main() {
     }
   }
 
+  if (process.env.CLOUD_GARDEN_COMPACT_MODELS) {
+    copyRecursive(process.env.CLOUD_GARDEN_COMPACT_MODELS, path.join(standaloneDir, "public/models/characters"));
+  }
+  await prepareDesktopAssets(standaloneDir);
+  packCharacters(standaloneDir);
   console.log("[prepare-standalone] Standalone bundle ready at .next/standalone");
 }
 
-main();
+await main();

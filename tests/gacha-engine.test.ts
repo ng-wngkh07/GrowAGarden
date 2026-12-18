@@ -74,7 +74,7 @@ describe("gacha-engine & anime catalog", () => {
     expect(calculateStudyHourOrbs(905, 1)).toEqual({ earnedOrbs: 2, nextMilestones: 3 });
   });
 
-  it("includes all 10 articulated anime characters, 5 stages each, and Charizard Lv5 branches", () => {
+  it("includes all 22 articulated characters (10 baseline + 2 originals + 10 Pokemon), 5 stages each, and Charizard Lv5 branches", () => {
     const ids = new Set(ANIME_CHARACTERS.map((c) => c.id));
     for (const required of [
       "goku",
@@ -87,6 +87,18 @@ describe("gacha-engine & anime catalog", () => {
       "naruto",
       "gojo",
       "tanjiro",
+      "leafboy",
+      "elemental-fox",
+      "venusaur",
+      "blastoise",
+      "eevee",
+      "mewtwo",
+      "greninja",
+      "gardevoir",
+      "blaziken",
+      "swampert",
+      "metagross",
+      "ninetales",
     ]) {
       expect(ids.has(required)).toBe(true);
       const item = getCatalogItemById(required);
@@ -251,6 +263,15 @@ describe("gacha-engine & anime catalog", () => {
     // Luffy flies only at Gear 5
     expect(getEffectiveFlightProfile(luffy, 4)).toBeNull();
     expect(getEffectiveFlightProfile(luffy, 5)?.mode).toBe("sky-hover");
+
+    // Mewtwo & Metagross hover at all stages; Gardevoir hovers from Mega Lv4+
+    const mewtwo = getCatalogItemById("mewtwo");
+    const gardevoir = getCatalogItemById("gardevoir");
+    const metagross = getCatalogItemById("metagross");
+    expect(getEffectiveFlightProfile(mewtwo, 1)?.mode).toBe("sky-hover");
+    expect(getEffectiveFlightProfile(metagross, 1)?.mode).toBe("sky-hover");
+    expect(getEffectiveFlightProfile(gardevoir, 3)).toBeNull();
+    expect(getEffectiveFlightProfile(gardevoir, 4)?.mode).toBe("sky-hover");
   });
 
   it("distributes XP in both focus mode and split mode across non-max unlocked models", () => {

@@ -182,21 +182,30 @@ export function createFinisherCutscene(options: {
   const isBlueFire = itemId === "charizard" && evolutionBranch === "mega-x";
   const isSwordsman = itemId === "ichigo" || itemId === "asta" || itemId === "tanjiro";
   const primaryCol =
-    itemId === "goku" || itemId === "doraemon"
+    itemId === "goku" ||
+    itemId === "doraemon" ||
+    itemId === "blastoise" ||
+    itemId === "greninja" ||
+    itemId === "swampert" ||
+    itemId === "metagross"
       ? "#38BDF8"
       : itemId === "pikachu"
         ? "#FACC15"
-        : itemId === "gojo"
+        : itemId === "gojo" || itemId === "elemental-fox" || itemId === "mewtwo"
           ? "#A855F7"
-          : itemId === "asta" || itemId === "ichigo" || itemId === "luffy"
-            ? "#EF4444"
-            : itemId === "charizard"
-              ? isBlueFire
-                ? "#38BDF8"
-                : "#F97316"
-              : itemId === "naruto"
-                ? "#38BDF8"
-                : "#F97316";
+          : itemId === "gardevoir" || itemId === "eevee"
+            ? "#F472B6"
+            : itemId === "leafboy" || itemId === "venusaur"
+              ? "#10B981"
+              : itemId === "asta" || itemId === "ichigo" || itemId === "luffy" || itemId === "blaziken"
+                ? "#EF4444"
+                : itemId === "charizard"
+                  ? isBlueFire
+                    ? "#38BDF8"
+                    : "#F97316"
+                  : itemId === "naruto"
+                    ? "#38BDF8"
+                    : "#F97316";
 
   const flashLight = new THREE.PointLight(primaryCol, 0, 28, 1.3);
   flashLight.position.copy(anchor).add(new THREE.Vector3(0, 0.4, 0.8));
@@ -305,7 +314,13 @@ export function createFinisherCutscene(options: {
   groundShockwave.visible = false;
   fxGroup.add(groundShockwave);
 
-  if (itemId === "goku" || itemId === "charizard") {
+  if (
+    itemId === "goku" ||
+    itemId === "charizard" ||
+    itemId === "venusaur" ||
+    itemId === "blastoise" ||
+    itemId === "metagross"
+  ) {
     const outerMat = createEnergyShaderMaterial(primaryCol, "#FFFFFF");
     const coreMat = createEnergyShaderMaterial("#FFFFFF", "#E0F2FE");
     shaderMats.push(outerMat, coreMat);
@@ -450,8 +465,9 @@ export function createFinisherCutscene(options: {
     voidCore.position.z = 2.02;
     beamGroup.add(c1, c2, voidCore);
     spiralRings.push(c1, c2, voidCore);
-  } else if (itemId === "gojo") {
-    const purpleMat = createEnergyShaderMaterial("#A855F7", "#FFFFFF");
+  } else if (itemId === "gojo" || itemId === "mewtwo" || itemId === "gardevoir" || itemId === "eevee") {
+    const orbCol = itemId === "gardevoir" || itemId === "eevee" ? "#F472B6" : "#A855F7";
+    const purpleMat = createEnergyShaderMaterial(orbCol, "#FFFFFF");
     shaderMats.push(purpleMat);
 
     const purpleOuter = new THREE.Mesh(new THREE.SphereGeometry(1.45, 28, 20), purpleMat);
@@ -479,7 +495,7 @@ export function createFinisherCutscene(options: {
       subBolts.push(arc);
     }
     spiralRings.push(purpleOuter, purpleCore);
-  } else if (itemId === "naruto") {
+  } else if (itemId === "naruto" || itemId === "greninja") {
     const core = new THREE.Mesh(
       new THREE.SphereGeometry(0.62, 20, 16),
       new THREE.MeshBasicMaterial({ color: "#BAE6FD", blending: THREE.AdditiveBlending })
@@ -619,9 +635,18 @@ export function createFinisherCutscene(options: {
           sm.uniforms.uFade.value = fade;
         }
 
-        if (itemId === "ichigo" || itemId === "asta" || itemId === "naruto" || itemId === "gojo") {
+        if (
+          itemId === "ichigo" ||
+          itemId === "asta" ||
+          itemId === "naruto" ||
+          itemId === "greninja" ||
+          itemId === "gojo" ||
+          itemId === "mewtwo" ||
+          itemId === "gardevoir" ||
+          itemId === "eevee"
+        ) {
           beamGroup.position.set(anchor.x, anchor.y, anchor.z + Math.min(8.5, fireT * 4.2));
-          if (itemId === "naruto") {
+          if (itemId === "naruto" || itemId === "greninja") {
             beamGroup.rotation.y += dt * 14;
             const explode = fireT > 1.2 ? 1 + (fireT - 1.2) * 2.2 : 1;
             beamGroup.scale.setScalar(explode);
@@ -631,7 +656,13 @@ export function createFinisherCutscene(options: {
             r.position.z = ((fireT * 8.5 + idx * 1.8) % 12.5) + 0.5;
             r.scale.setScalar(0.8 + r.position.z * 0.14);
           });
-        } else if (itemId === "goku" || itemId === "charizard") {
+        } else if (
+          itemId === "goku" ||
+          itemId === "charizard" ||
+          itemId === "venusaur" ||
+          itemId === "blastoise" ||
+          itemId === "metagross"
+        ) {
           const beamGrow = Math.min(1, fireT * 3.8);
           beamGroup.scale.set(fade * 0.9 + 0.1, fade * 0.9 + 0.1, beamGrow);
           if (itemId === "charizard") {

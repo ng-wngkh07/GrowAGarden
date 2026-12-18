@@ -143,6 +143,29 @@ async function transformGlbTextures(srcPath, destPath, options) {
     }
   }
 
+  if (options.pruneAstaDeadSkins && Array.isArray(gltf.skins) && gltf.skins.length > 1) {
+    const deadPrefix = /^(Armature\.\d+|cs_grp)$/;
+    const deadRoots = new Set();
+    (gltf.nodes || []).forEach((n, idx) => {
+      if (n && deadPrefix.test(n.name || "")) deadRoots.add(idx);
+    });
+    for (const sc of gltf.scenes || []) {
+      if (Array.isArray(sc.nodes)) {
+        sc.nodes = sc.nodes.filter((ni) => !deadRoots.has(ni));
+      }
+    }
+    const usedSkins = new Set();
+    for (const n of gltf.nodes || []) {
+      if (typeof n.skin === "number") usedSkins.add(n.skin);
+    }
+    if (usedSkins.has(0)) {
+      gltf.skins = [gltf.skins[0]];
+    }
+    if (Array.isArray(gltf.animations)) {
+      gltf.animations = gltf.animations.filter((a) => !/^Action\.\d+$/i.test(a.name || ""));
+    }
+  }
+
   const outBuf = packGlb(gltf, rebuiltChunks);
   fs.writeFileSync(destPath, outBuf);
   const sha = crypto.createHash("sha256").update(outBuf).digest("hex").slice(0, 10);
@@ -166,7 +189,7 @@ function setRgb(data, i, r, g, b) {
   data[i + 2] = Math.max(0, Math.min(255, Math.round(b)));
 }
 
-function buildIchigoRecolor(variant) {
+function buildIchigo3dImg0Recolor(variant) {
   return (data, w, h) => {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -174,82 +197,46 @@ function buildIchigoRecolor(variant) {
         const r = data[i];
         const g = data[i + 1];
         const b = data[i + 2];
-        const max = Math.max(r, g, b);
-        const min = Math.min(r, g, b);
-        const lum = (r + g + b) / 3;
-        const isNeutral = max - min < 32;
-        const isBright = isNeutral && lum > 175;
-        const isDark = isNeutral && lum < 85;
-        const isYellowEye = r > 180 && g > 170 && r - b > 24 && x < 160 && y > 200 && y < 320;
-        const isSkinZone = y >= 400 && x < 280;
-        const isHiltZone = x >= 335 && y >= 395;
-        const isRobeRightPanel = x >= 420 && y >= 170 && y < 400;
-
-        if (variant === "lv1") {
-          // Canonical Shinigami Ichigo: orange hair, warm skin, black robes, white obi
-          if (isYellowEye) {
-            setRgb(data, i, 195, 110, 40);
-          } else if (isSkinZone && isBright) {
-            setRgb(data, i, r * 0.98, g * 0.81, b * 0.68);
-          } else if (isHiltZone) {
-            if (isBright) setRgb(data, i, 240, 232, 215);
-          } else if (isRobeRightPanel && isBright) {
-            setRgb(data, i, 28, 30, 38);
-          } else if (isBright) {
-            // Spiky hair / top markings -> iconic Ichigo orange
-            setRgb(data, i, 238, 102, 28);
-          } else if (isDark) {
-            setRgb(data, i, 22, 24, 31);
-          }
-        } else if (variant === "lv2") {
-          // Bankai Tensa Zangetsu: orange hair, deep black coat + crimson inner lining
-          if (isYellowEye) {
-            setRgb(data, i, 220, 68, 38);
-          } else if (isSkinZone && isBright) {
-            setRgb(data, i, r * 0.96, g * 0.79, b * 0.66);
-          } else if (isHiltZone) {
-            if (isBright) setRgb(data, i, 210, 36, 44);
-            else setRgb(data, i, 20, 20, 24);
-          } else if (isRobeRightPanel && isBright) {
-            setRgb(data, i, 18, 18, 22);
-          } else if (isBright) {
-            setRgb(data, i, 244, 112, 32);
-          } else if (isDark) {
-            setRgb(data, i, 14, 14, 18);
-          }
-        } else if (variant === "lv4") {
-          // Dangai / Mugetsu: jet-black hair, ash-grey bandages, crimson eyes
-          if (isYellowEye) {
-            setRgb(data, i, 245, 38, 48);
-          } else if (isSkinZone && isBright) {
-            setRgb(data, i, r * 0.93, g * 0.84, b * 0.78);
-          } else if (isHiltZone) {
-            if (isBright) setRgb(data, i, 115, 118, 136);
-            else setRgb(data, i, 14, 14, 20);
-          } else if (isRobeRightPanel && isBright) {
-            setRgb(data, i, 36, 38, 52);
-          } else if (isBright) {
-            setRgb(data, i, 20, 22, 28);
-          } else if (isDark) {
-            setRgb(data, i, 18, 20, 28);
+        const isOrangeHair = r > 170 && g > 75 && b < 95 && r - b > 85;
+        if (variant === "lv4") {
+          // Dangai / Mugetsu: jet-black hair, pale resolved skin, crimson glint
+          if (isOrangeHair) {
+            const lum = (r + g + b) / 3;
+            const v = Math.max(12, Math.min(34, lum * 0.16));
+            setRgb(data, i, v, v, v + 4);
           }
         } else if (variant === "lv5") {
-          // True Bankai (Horn of Salvation): glowing orange hair, ivory-gold spiritual armor trim
-          if (isYellowEye) {
-            setRgb(data, i, 255, 208, 64);
-          } else if (isSkinZone && isBright) {
-            setRgb(data, i, r * 0.98, g * 0.83, b * 0.72);
-          } else if (isHiltZone) {
-            if (isBright) setRgb(data, i, 252, 232, 168);
-            else setRgb(data, i, 26, 30, 44);
-          } else if (isRobeRightPanel && isBright) {
-            setRgb(data, i, 245, 242, 232);
-          } else if (isBright) {
-            setRgb(data, i, 250, 128, 42);
-          } else if (isDark) {
-            setRgb(data, i, 26, 28, 38);
+          // True Bankai (Horn of Salvation): bright luminous orange hair
+          if (isOrangeHair) {
+            setRgb(data, i, Math.min(255, r * 1.06 + 12), Math.min(255, g * 1.08 + 8), b * 0.85);
           }
         }
+      }
+    }
+  };
+}
+
+function buildIchigo3dCoatRecolor(variant) {
+  return (data, w, h) => {
+    for (let i = 0; i < w * h * 4; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const lum = (r + g + b) / 3;
+      if (variant === "lv1") {
+        // Classic Shinigami Shihakusho: deep matte black cloth + crisp white trim
+        if (lum < 140) setRgb(data, i, r * 0.72, g * 0.72, b * 0.78);
+      } else if (variant === "lv2") {
+        // Bankai Tensa Zangetsu: obsidian coat with subtle crimson edge highlight
+        if (lum > 140) setRgb(data, i, Math.min(255, r * 0.96), g * 0.35, b * 0.38);
+        else setRgb(data, i, r * 0.7, g * 0.62, b * 0.66);
+      } else if (variant === "lv4") {
+        // Dangai / Mugetsu: ash-slate wrappings and dark midnight coat
+        if (lum > 140) setRgb(data, i, r * 0.45, g * 0.47, b * 0.56);
+        else setRgb(data, i, r * 0.55, g * 0.58, b * 0.72);
+      } else if (variant === "lv5") {
+        // True Bankai: ivory-gold spiritual armor trim
+        if (lum > 140) setRgb(data, i, Math.min(255, r * 1.02), Math.min(255, g * 0.95), b * 0.72);
       }
     }
   };
@@ -263,37 +250,65 @@ function buildAstaRecolor(variant) {
         const r = data[i];
         const g = data[i + 1];
         const b = data[i + 2];
-        // Top-left eye iris region is green-tinted
-        const isEyeZone = x < w * 0.45 && y < h * 0.35;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        // Top-left eye iris region is green-tinted (columns 2..4, top 30%)
+        const isEyeZone = x >= w * 0.18 && x < w * 0.5 && y < h * 0.31;
         const isGreenEye = isEyeZone && g > r + 12 && g > b + 12;
+        // Skin palette cells in left 50% (warm peach/tan tones, excluding eye iris)
+        const isSkinCell =
+          !isEyeZone &&
+          x < w * 0.5 &&
+          r > 120 &&
+          g > 82 &&
+          b > 60 &&
+          r - b > 14 &&
+          r >= g &&
+          g >= b * 0.82;
+        // Hair / white shirt bright neutral cells
+        const isLightNeutral = x < w * 0.5 && max - min < 36 && min > 118;
+        // Gold/tan Black Bulls skull emblem on right half
+        const isEmblemAccent = x >= w * 0.5 && r > 90 && g > 75 && b < 85;
 
         if (variant === "lv3") {
-          // Black Divider: glowing crimson eyes, deeper charcoal-crimson outfit
+          // Black Divider: glowing crimson eyes, deeper obsidian cloak while preserving skin/hair/shirt
           if (isGreenEye) {
             setRgb(data, i, 235, 34, 48);
-          } else {
-            setRgb(data, i, r * 0.86 + 18, g * 0.68, b * 0.7);
+          } else if (isSkinCell || isLightNeutral) {
+            continue;
+          } else if (isEmblemAccent) {
+            setRgb(data, i, Math.min(255, r * 1.15), g * 0.55, b * 0.45);
+          } else if (max < 85) {
+            setRgb(data, i, r * 0.72 + 8, g * 0.68 + 4, b * 0.74 + 6);
           }
         } else if (variant === "lv4") {
-          // Devil Union: obsidian armor + crimson energy veins
+          // Devil Union: obsidian armor + crisp crimson accents, clean readable face & silver hair
           if (isGreenEye) {
             setRgb(data, i, 255, 28, 48);
-          } else if (r > 180 && g > 155 && b > 125 && Math.abs(r - b) < 70) {
-            // Keep skin readable with dramatic shadow
-            setRgb(data, i, r * 0.9, g * 0.84, b * 0.82);
+          } else if (isSkinCell) {
+            continue;
+          } else if (isLightNeutral) {
+            setRgb(data, i, Math.min(255, r * 1.03), Math.min(255, g * 1.03), Math.min(255, b * 1.06));
+          } else if (isEmblemAccent) {
+            setRgb(data, i, 195, 28, 42);
           } else {
             const lum = (r + g + b) / 3;
-            setRgb(data, i, lum * 0.45 + 32, lum * 0.25, lum * 0.28);
+            setRgb(data, i, lum * 0.24 + 14, lum * 0.22 + 12, lum * 0.26 + 16);
           }
         } else if (variant === "lv5") {
-          // True Devil Union: pure pitch obsidian + blazing star crimson + silver-white hair contrast
+          // True Devil Union: pitch obsidian armor + crimson star emblem + bright silver-white hair
           if (isGreenEye) {
-            setRgb(data, i, 255, 50, 75);
-          } else if (r > 195 && g > 175 && b > 150) {
-            setRgb(data, i, Math.min(255, r * 1.05), Math.min(255, g * 0.98), Math.min(255, b * 0.98));
+            setRgb(data, i, 255, 42, 68);
+          } else if (isSkinCell) {
+            continue;
+          } else if (isLightNeutral) {
+            const v = Math.min(255, Math.max(r, g, b) * 1.08 + 12);
+            setRgb(data, i, v, v, Math.min(255, v + 6));
+          } else if (isEmblemAccent) {
+            setRgb(data, i, 220, 32, 48);
           } else {
             const lum = (r + g + b) / 3;
-            setRgb(data, i, lum * 0.36 + 52, lum * 0.16, lum * 0.2);
+            setRgb(data, i, lum * 0.16 + 10, lum * 0.14 + 9, lum * 0.18 + 12);
           }
         }
       }
@@ -302,106 +317,208 @@ function buildAstaRecolor(variant) {
 }
 
 async function main() {
-  const ichigoBase = path.join(SRC_DIR, "ichigo-white-base.glb");
+  const onlyArg = process.argv.find((a) => a.startsWith("--only="));
+  const onlySet = onlyArg ? new Set(onlyArg.slice(7).split(",")) : null;
+  const want = (id) => !onlySet || onlySet.has(id);
+
+  const ichigoBase = path.join(SRC_DIR, "ichigo3d-base.glb");
   const astaBase = path.join(SRC_DIR, "asta-base.glb");
   const astaWeaponBase = path.join(SRC_DIR, "asta-weapon-base.glb");
 
-  // 1. Ichigo (5 distinct GLB files)
-  await transformGlbTexture(ichigoBase, path.join(OUT_DIR, "ichigo-lv1.glb"), {
-    recolorPixels: buildIchigoRecolor("lv1"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        if (m.pbrMetallicRoughness) {
-          m.pbrMetallicRoughness.roughnessFactor = 0.72;
+  // 1. Ichigo (5 stage-accurate GLBs from humanoid ichigo3d-base.glb)
+  if (want("ichigo") && fs.existsSync(ichigoBase)) {
+    const cleanFaceNodes = ["Object_13", "Object_20", "Object_6"];
+    await transformGlbTextures(ichigoBase, path.join(OUT_DIR, "ichigo-lv1.glb"), {
+      unlinkNodeNames: [...cleanFaceNodes, "Object_24"],
+      matchImage: (_im, idx) => (idx === 5 || idx === 6 ? buildIchigo3dCoatRecolor("lv1") : false),
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
+          if (m.pbrMetallicRoughness) m.pbrMetallicRoughness.roughnessFactor = 0.75;
         }
-      }
-    },
-  });
-  await transformGlbTexture(ichigoBase, path.join(OUT_DIR, "ichigo-lv2.glb"), {
-    recolorPixels: buildIchigoRecolor("lv2"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        if (m.pbrMetallicRoughness) {
-          m.pbrMetallicRoughness.roughnessFactor = 0.62;
-          m.pbrMetallicRoughness.metallicFactor = 0.12;
-        }
-      }
-    },
-  });
-  copyExact(ichigoBase, path.join(OUT_DIR, "ichigo-lv3.glb"));
-  await transformGlbTexture(ichigoBase, path.join(OUT_DIR, "ichigo-lv4.glb"), {
-    recolorPixels: buildIchigoRecolor("lv4"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        m.emissiveFactor = [0.05, 0.01, 0.03];
-        if (m.pbrMetallicRoughness) {
-          m.pbrMetallicRoughness.roughnessFactor = 0.52;
-        }
-      }
-    },
-  });
-  await transformGlbTexture(ichigoBase, path.join(OUT_DIR, "ichigo-lv5.glb"), {
-    recolorPixels: buildIchigoRecolor("lv5"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        m.emissiveFactor = [0.06, 0.05, 0.02];
-        if (m.pbrMetallicRoughness) {
-          m.pbrMetallicRoughness.roughnessFactor = 0.45;
-          m.pbrMetallicRoughness.metallicFactor = 0.15;
-        }
-      }
-    },
-  });
-
-  // 2. Asta (5 distinct GLB files)
-  copyExact(astaBase, path.join(OUT_DIR, "asta-lv1.glb"));
-  copyExact(astaWeaponBase, path.join(OUT_DIR, "asta-lv2.glb"));
-  await transformGlbTexture(astaWeaponBase, path.join(OUT_DIR, "asta-lv3.glb"), {
-    recolorPixels: buildAstaRecolor("lv3"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        if (/Body/i.test(m.name || "")) {
-          m.emissiveFactor = [0.05, 0.0, 0.01];
-        }
-      }
-    },
-  });
-  await transformGlbTexture(astaWeaponBase, path.join(OUT_DIR, "asta-lv4.glb"), {
-    recolorPixels: buildAstaRecolor("lv4"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        if (/Body/i.test(m.name || "")) {
-          m.emissiveFactor = [0.08, 0.01, 0.02];
+      },
+    });
+    await transformGlbTextures(ichigoBase, path.join(OUT_DIR, "ichigo-lv2.glb"), {
+      unlinkNodeNames: cleanFaceNodes,
+      matchImage: (_im, idx) => (idx === 5 || idx === 6 ? buildIchigo3dCoatRecolor("lv2") : false),
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
           if (m.pbrMetallicRoughness) {
-            m.pbrMetallicRoughness.metallicFactor = 0.45;
-            m.pbrMetallicRoughness.roughnessFactor = 0.36;
-            m.pbrMetallicRoughness.baseColorFactor = [0.78, 0.65, 0.68, 1];
+            m.pbrMetallicRoughness.roughnessFactor = 0.6;
+            m.pbrMetallicRoughness.metallicFactor = 0.14;
           }
         }
-      }
-    },
-  });
-  await transformGlbTexture(astaWeaponBase, path.join(OUT_DIR, "asta-lv5.glb"), {
-    recolorPixels: buildAstaRecolor("lv5"),
-    tweakMaterials: (mats) => {
-      for (const m of mats) {
-        if (/Hair/i.test(m.name || "")) {
-          m.emissiveFactor = [0.12, 0.12, 0.14];
-        } else if (/Body/i.test(m.name || "")) {
-          m.emissiveFactor = [0.14, 0.02, 0.03];
+      },
+    });
+    // Lv3 keeps the sculpted Half Hollow Mask & Evil Eye intact
+    copyExact(ichigoBase, path.join(OUT_DIR, "ichigo-lv3.glb"));
+    await transformGlbTextures(ichigoBase, path.join(OUT_DIR, "ichigo-lv4.glb"), {
+      unlinkNodeNames: cleanFaceNodes,
+      matchImage: (_im, idx) => {
+        if (idx === 0) return buildIchigo3dImg0Recolor("lv4");
+        if (idx === 5 || idx === 6) return buildIchigo3dCoatRecolor("lv4");
+        return false;
+      },
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
+          if (m.pbrMetallicRoughness) m.pbrMetallicRoughness.roughnessFactor = 0.52;
+        }
+      },
+    });
+    await transformGlbTextures(ichigoBase, path.join(OUT_DIR, "ichigo-lv5.glb"), {
+      unlinkNodeNames: cleanFaceNodes,
+      matchImage: (_im, idx) => {
+        if (idx === 0) return buildIchigo3dImg0Recolor("lv5");
+        if (idx === 5 || idx === 6) return buildIchigo3dCoatRecolor("lv5");
+        return false;
+      },
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
           if (m.pbrMetallicRoughness) {
-            m.pbrMetallicRoughness.metallicFactor = 0.58;
-            m.pbrMetallicRoughness.roughnessFactor = 0.28;
-            m.pbrMetallicRoughness.baseColorFactor = [0.68, 0.52, 0.55, 1];
+            m.pbrMetallicRoughness.roughnessFactor = 0.45;
+            m.pbrMetallicRoughness.metallicFactor = 0.18;
           }
         }
-      }
-    },
-  });
+      },
+    });
+  }
 
-  // 3. Luffy Lv5 Gear 5 Nika (snow-white hair, white outfit, crimson Nika eyes)
+  // 2. Asta (5 distinct GLB files, dead skins/Armature.001..013 pruned)
+  if (want("asta")) {
+    await transformGlbTextures(astaBase, path.join(OUT_DIR, "asta-lv1.glb"), {
+      pruneAstaDeadSkins: true,
+      matchImage: () => false,
+    });
+    await transformGlbTextures(astaWeaponBase, path.join(OUT_DIR, "asta-lv2.glb"), {
+      pruneAstaDeadSkins: true,
+      matchImage: () => false,
+    });
+    await transformGlbTexture(astaWeaponBase, path.join(OUT_DIR, "asta-lv3.glb"), {
+      pruneAstaDeadSkins: true,
+      recolorPixels: buildAstaRecolor("lv3"),
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
+          delete m.emissiveFactor;
+        }
+      },
+    });
+    await transformGlbTexture(astaWeaponBase, path.join(OUT_DIR, "asta-lv4.glb"), {
+      pruneAstaDeadSkins: true,
+      recolorPixels: buildAstaRecolor("lv4"),
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
+          delete m.emissiveFactor;
+          if (/Body/i.test(m.name || "") && m.pbrMetallicRoughness) {
+            m.pbrMetallicRoughness.metallicFactor = 0.24;
+            m.pbrMetallicRoughness.roughnessFactor = 0.44;
+          }
+        }
+      },
+    });
+    await transformGlbTexture(astaWeaponBase, path.join(OUT_DIR, "asta-lv5.glb"), {
+      pruneAstaDeadSkins: true,
+      recolorPixels: buildAstaRecolor("lv5"),
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
+          delete m.emissiveFactor;
+          if (/Hair/i.test(m.name || "")) {
+            m.emissiveFactor = [0.04, 0.04, 0.05];
+          } else if (/Body/i.test(m.name || "") && m.pbrMetallicRoughness) {
+            m.pbrMetallicRoughness.metallicFactor = 0.3;
+            m.pbrMetallicRoughness.roughnessFactor = 0.38;
+          }
+        }
+      },
+    });
+  }
+
+  // 3. Luffy Lv1 (Gear 1), Lv2 (Gear 2 pink steam skin), Lv4 (Gear 4 Boundman Haki), Lv5 (Gear 5 Nika)
+  const luffyFarazBase = path.join(SRC_DIR, "luffy-faraz-base.glb");
+  if (want("luffy") && fs.existsSync(luffyFarazBase)) {
+    copyExact(luffyFarazBase, path.join(OUT_DIR, "luffy-lv1.glb"));
+    await transformGlbTextures(luffyFarazBase, path.join(OUT_DIR, "luffy-lv2.glb"), {
+      matchImage: (_im, idx) => {
+        if (idx !== 0) return false;
+        return (data, w, h) => {
+          for (let i = 0; i < w * h * 4; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            // Flush warm peach skin pixels into Gear 2 heated pink-crimson
+            const isSkin = r > 155 && g > 105 && b > 80 && r - b > 28 && r >= g && g >= b;
+            if (isSkin) {
+              setRgb(data, i, Math.min(255, r * 1.12), g * 0.72, b * 0.76);
+            }
+          }
+        };
+      },
+      tweakMaterials: (mats) => {
+        for (const m of mats) {
+          if (m.name === "LuffyD") {
+            m.emissiveFactor = [0.05, 0.012, 0.018];
+            if (m.pbrMetallicRoughness) m.pbrMetallicRoughness.roughnessFactor = 0.36;
+          }
+        }
+      },
+    });
+  }
   const luffyBase = path.join(SRC_DIR, "luffy-game-base.glb");
-  if (fs.existsSync(luffyBase)) {
+  if (want("luffy") && fs.existsSync(luffyBase)) {
+    await transformGlbTextures(luffyBase, path.join(OUT_DIR, "luffy-lv4.glb"), {
+      matchImage: (imgDef) => {
+        const name = imgDef.name || "";
+        if (/body_c/i.test(name)) {
+          return (data, w, h) => {
+            for (let i = 0; i < w * h * 4; i += 4) {
+              const lum = (data[i] + data[i + 1] + data[i + 2]) / 3;
+              // Glossy obsidian Armament Haki body coating with crimson sheen
+              setRgb(data, i, 26 + lum * 0.16, 16 + lum * 0.08, 22 + lum * 0.12);
+            }
+          };
+        }
+        if (/cloth_c/i.test(name)) {
+          return (data, w, h) => {
+            for (let i = 0; i < w * h * 4; i += 4) {
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              const isGoldSash = r > 150 && g > 110 && b < 110;
+              if (isGoldSash) {
+                setRgb(data, i, 235, 172, 42);
+              } else {
+                setRgb(data, i, Math.min(255, r * 0.95 + 16), g * 0.32, b * 0.34);
+              }
+            }
+          };
+        }
+        if (/eyeball_c/i.test(name)) {
+          return (data, w, h) => {
+            for (let i = 0; i < w * h * 4; i += 4) {
+              const lum = (data[i] + data[i + 1] + data[i + 2]) / 3;
+              if (lum < 150 && lum > 15) {
+                setRgb(data, i, 245, 78, 32);
+              }
+            }
+          };
+        }
+        return false;
+      },
+      tweakMaterials: (mats, gltf) => {
+        for (const m of mats) {
+          const texIdx = m.pbrMetallicRoughness?.baseColorTexture?.index;
+          const imgIdx = typeof texIdx === "number" ? gltf.textures?.[texIdx]?.source : undefined;
+          const imgName = typeof imgIdx === "number" ? gltf.images?.[imgIdx]?.name || "" : "";
+          if (/body_c/i.test(imgName)) {
+            m.emissiveFactor = [0.06, 0.01, 0.018];
+            if (m.pbrMetallicRoughness) {
+              m.pbrMetallicRoughness.metallicFactor = 0.42;
+              m.pbrMetallicRoughness.roughnessFactor = 0.28;
+            }
+          } else if (/cloth_c/i.test(imgName)) {
+            m.emissiveFactor = [0.05, 0.01, 0.01];
+          }
+        }
+      },
+    });
     await transformGlbTextures(luffyBase, path.join(OUT_DIR, "luffy-lv5.glb"), {
       matchImage: (imgDef) => {
         const name = imgDef.name || "";
@@ -463,36 +580,25 @@ async function main() {
     });
   }
 
-  // 4. Gojo Lv3: Unmasked Shibuya Gojo (blindfold removed, glowing cloud-blue Six Eyes, crisp indigo coat & bright silver hair)
+  // 4. Gojo Lv3: Unmasked Shibuya Gojo (blindfold removed, glowing cloud-blue Six Eyes, crisp dark navy uniform & clean silver hair)
   const gojoAngelBase = path.join(SRC_DIR, "gojo-angel-base.glb");
-  if (fs.existsSync(gojoAngelBase)) {
+  if (want("gojo") && fs.existsSync(gojoAngelBase)) {
     await transformGlbTextures(gojoAngelBase, path.join(OUT_DIR, "gojo-lv3.glb"), {
-      matchImage: (imgDef, idx) => {
-        // Check which texture index corresponds to clothes/inside_clothes/hair in AngelZ1305 Gojo
+      matchImage: (_imgDef, idx) => {
         if (idx === 0 || idx === 7) {
-          // clothes & inside_clothes -> rich navy-indigo so folds and silhouette read clearly
+          // Preserve skin hand region in top-right (high r,g,b); keep uniform deep crisp navy
           return (data, w, h) => {
             for (let i = 0; i < w * h * 4; i += 4) {
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              if (r > 140 && g > 110 && b > 85) continue;
               setRgb(
                 data,
                 i,
-                Math.min(255, data[i] * 2.1 + 26),
-                Math.min(255, data[i + 1] * 2.4 + 44),
-                Math.min(255, data[i + 2] * 3.1 + 88)
-              );
-            }
-          };
-        }
-        if (idx === 9) {
-          // hair -> luminous silver-white anime hair
-          return (data, w, h) => {
-            for (let i = 0; i < w * h * 4; i += 4) {
-              setRgb(
-                data,
-                i,
-                Math.min(255, data[i] * 1.15 + 48),
-                Math.min(255, data[i + 1] * 1.18 + 56),
-                Math.min(255, data[i + 2] * 1.25 + 72)
+                Math.min(255, r * 1.12 + 4),
+                Math.min(255, g * 1.16 + 6),
+                Math.min(255, b * 1.42 + 16)
               );
             }
           };
@@ -503,22 +609,22 @@ async function main() {
       tweakMaterials: (mats) => {
         for (const m of mats) {
           if (m.name === "eyewhite" || m.name === "material") {
-            m.emissiveFactor = [0.35, 0.78, 1.0];
+            m.emissiveFactor = [0.22, 0.62, 0.88];
           } else if (m.name === "hair") {
-            m.emissiveFactor = [0.22, 0.28, 0.38];
+            m.emissiveFactor = [0.03, 0.04, 0.06];
           } else if (m.name === "clothes" || m.name === "inside_clothes") {
-            m.emissiveFactor = [0.06, 0.1, 0.22];
+            m.emissiveFactor = [0.015, 0.025, 0.055];
           } else if (m.name === "face") {
-            m.emissiveFactor = [0.08, 0.06, 0.06];
+            delete m.emissiveFactor;
           }
         }
       },
     });
   }
 
-  // 5. Gojo Lv5: Unlimited Void (Unmasked flowing hair + glowing Six Eyes + Cosmic Violet Coat)
+  // 5. Gojo Lv5: Unlimited Void (Unmasked flowing hair + glowing Six Eyes + Deep Cosmic Indigo Uniform)
   const gojoGameBase = path.join(SRC_DIR, "gojo-game-base.glb");
-  if (fs.existsSync(gojoGameBase)) {
+  if (want("gojo") && fs.existsSync(gojoGameBase)) {
     await transformGlbTextures(gojoGameBase, path.join(OUT_DIR, "gojo-lv5.glb"), {
       matchImage: (imgDef) => {
         const name = imgDef.name || "";
@@ -528,9 +634,9 @@ async function main() {
               setRgb(
                 data,
                 i,
-                Math.min(255, data[i] * 1.45 + 22),
-                Math.min(255, data[i + 1] * 0.9 + 10),
-                Math.min(255, data[i + 2] * 2.1 + 48)
+                Math.min(255, data[i] * 1.2 + 10),
+                Math.min(255, data[i + 1] * 0.85 + 6),
+                Math.min(255, data[i + 2] * 1.45 + 24)
               );
             }
           };
@@ -541,17 +647,17 @@ async function main() {
       tweakMaterials: (mats) => {
         for (const m of mats) {
           if (m.name === "Mat_SixEyes") {
-            m.emissiveFactor = [0.45, 0.85, 1.0];
+            m.emissiveFactor = [0.28, 0.68, 0.92];
           } else if (m.name === "Mat_Hair_Gojo") {
-            m.emissiveFactor = [0.22, 0.26, 0.34];
+            m.emissiveFactor = [0.04, 0.05, 0.08];
           } else if (m.name === "Mat_Uniform_Cloth") {
-            m.emissiveFactor = [0.09, 0.04, 0.22];
+            m.emissiveFactor = [0.03, 0.015, 0.08];
             if (m.pbrMetallicRoughness) {
-              m.pbrMetallicRoughness.metallicFactor = 0.28;
-              m.pbrMetallicRoughness.roughnessFactor = 0.42;
+              m.pbrMetallicRoughness.metallicFactor = 0.22;
+              m.pbrMetallicRoughness.roughnessFactor = 0.48;
             }
           } else if (m.name === "Mat_Spiral_Button") {
-            m.emissiveFactor = [0.42, 0.25, 0.72];
+            m.emissiveFactor = [0.25, 0.14, 0.48];
           }
         }
       },

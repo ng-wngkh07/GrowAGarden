@@ -124,7 +124,8 @@ export interface GardenEnvironmentHandle {
     weather: WeatherState,
     elapsedTime: number,
     dt: number,
-    reduceMotion: boolean
+    reduceMotion: boolean,
+    characterVisible?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -1049,7 +1050,8 @@ export function createGardenEnvironment(
     setBiome(biomeId: string) {
       applyBiome(biomeId);
     },
-    updateAtmosphere(timeOfDay, weather, elapsedTime, dt, reduceMotion) {
+    updateAtmosphere(timeOfDay, weather, elapsedTime, dt, reduceMotion, characterVisible = false) {
+      motes.visible = !characterVisible && !reduceMotion && stormProgress < 0.35;
       const pal = ATMOSPHERE_PALETTE[timeOfDay];
       const isRaining = weather !== "clear";
       const targetStorm =
@@ -1179,7 +1181,6 @@ export function createGardenEnvironment(
           biomeUpdateHook(elapsedTime, dt);
         }
 
-        motes.visible = stormProgress < 0.35;
         if (motes.visible) {
           moteMat.opacity = timeOfDay === "night" ? 0.92 : 0.48;
           moteMat.color.set(timeOfDay === "night" ? "#FFE066" : "#FFF8C9");

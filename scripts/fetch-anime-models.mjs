@@ -38,20 +38,12 @@ const MODEL_MANIFEST = [
   // 2. Monkey D. Luffy (One Piece) - 5 distinct models
   // =========================================================================
   {
-    file: "luffy-lv1.glb",
-    url: "https://raw.githubusercontent.com/KalyankumarKonduru/kalyankumar-konduru/main/public/models/monkey_d_luffy.glb",
-  },
-  {
-    file: "luffy-lv2.glb",
-    url: "https://raw.githubusercontent.com/ItsVega97/AutoChess/claude/pokemon-autochess-demo-2d3jbs/public/models/strawhat/luffy.glb",
+    file: "_sources/luffy-faraz-base.glb",
+    url: "https://raw.githubusercontent.com/faraz-abbasi/anime-website/main/models/luffy.glb",
   },
   {
     file: "luffy-lv3.glb",
     url: "https://raw.githubusercontent.com/kevin10261/3D_Portfolio/main/src/assets/3d/luffy.glb",
-  },
-  {
-    file: "luffy-lv4.glb",
-    url: "https://raw.githubusercontent.com/Lerniqo/frontend/main/public/models/Luffy.glb",
   },
   {
     file: "_sources/luffy-game-base.glb",
@@ -75,7 +67,7 @@ const MODEL_MANIFEST = [
   },
   {
     file: "doraemon-lv4.glb",
-    url: "https://raw.githubusercontent.com/Sakidori/quest/main/escape/doraemon.glb",
+    url: "https://raw.githubusercontent.com/SidduTech7/Siddu-s-3D-World/main/public/doremon.glb",
   },
   {
     file: "doraemon-lv5.glb",
@@ -183,7 +175,7 @@ const MODEL_MANIFEST = [
   },
   {
     file: "gojo-lv4.glb",
-    url: "https://raw.githubusercontent.com/cryptotrade9890-svg/Gojo-model/main/Model_1_HD%20(1).glb",
+    url: "https://media.githubusercontent.com/media/Shin2930/Design_my_room/main/assets/models/characters/satoru_gojo_shinjuku_battle_version_jjk.glb",
   },
   {
     file: "_sources/gojo-game-base.glb",
@@ -218,8 +210,8 @@ const MODEL_MANIFEST = [
   // 9 & 10. Base assets & weapons for Ichigo (Lv1-5) and Asta (Lv1-5)
   // =========================================================================
   {
-    file: "_sources/ichigo-white-base.glb",
-    url: "https://raw.githubusercontent.com/fchapoulliep/bleachdex3d/main/public/models/White/White.glb",
+    file: "_sources/ichigo3d-base.glb",
+    url: "https://raw.githubusercontent.com/juninmd/ultimate-mugen/master/assets/model3d/ichigo3d.glb",
   },
   {
     file: "zangetsu-hd.glb",
@@ -236,6 +228,10 @@ const MODEL_MANIFEST = [
   {
     file: "asta-demon-slayer.glb",
     url: "https://raw.githubusercontent.com/IronRon/AstaHackAndSlash/master/Demon_Slayer.glb",
+  },
+  {
+    file: "asta-grimoire.glb",
+    url: "https://raw.githubusercontent.com/Ashelycole1/BLACK-CLOVER/main/game/public/assets/forma/grimoire.glb",
   },
 ];
 

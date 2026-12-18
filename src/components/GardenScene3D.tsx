@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { characterShaderPool } from "@/lib/scene3d/characterShaderPool";
+import { inspectAccessories, poseMeter } from "@/lib/scene3d/poseMeter";
+import { nextLobbyFrame } from "@/lib/scene3d/lobby";
+import { createBudOwl, type CompanionMode } from "@/lib/scene3d/budOwl";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -52,9 +56,12 @@ interface GardenScene3DProps {
   graphicsQuality: GraphicsQuality;
   activeCompanion: SerializedCollectionItem | null;
   collection?: SerializedCollectionItem[];
+  inspectModel?: boolean;
   ensembleMode?: boolean;
   activePlant: AppState["activePlant"];
   maturePlants: MaturePlant[];
+  companionMode?: CompanionMode;
+  celebration?: number;
   isStudying: boolean;
   goldenChancePct: number;
   forceSilhouette?: boolean;
@@ -86,6 +93,47 @@ const FALLBACK_GRADIENTS: Record<TimeOfDay, string> = {
   night: "linear-gradient(180deg, #0A1326 0%, #1C2E52 60%, #203A27 100%)",
 };
 
+// Keep at most one outgoing hero while the replacement is loading.
+function releasePrevious(slot: { current: AnimeCharacterRig | null }) {
+  const rig = slot.current;
+  if (!rig) return;
+  slot.current = null;
+  rig.root.removeFromParent();
+  rig.dispose();
+}
+
+async function uploadTextures(renderer: THREE.WebGLRenderer, roots: THREE.Object3D[], current: () => boolean) {
+  const textures = new Set<THREE.Texture>();
+  for (const root of roots) {
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      for (const material of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+        if (!material) continue;
+        for (const value of Object.values(material)) {
+          if (value instanceof THREE.Texture && value.image && !value.isRenderTargetTexture) textures.add(value);
+        }
+      }
+    });
+  }
+  let started = performance.now();
+  let pixels = 0;
+  let uploadedInSlice = 0;
+  for (const texture of textures) {
+    if (!current()) return;
+    if (uploadedInSlice > 0 && (pixels >= 2_097_152 || performance.now() - started >= 4.0)) {
+      pixels = 0;
+      uploadedInSlice = 0;
+      await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      if (!current()) return;
+      started = performance.now();
+    }
+    renderer.initTexture(texture);
+    uploadedInSlice++;
+    const image = texture.image as { width?: number; height?: number };
+    pixels += (image.width ?? 0) * (image.height ?? 0);
+  }
+}
+
 export function GardenScene3D({
   viewMode,
   timeOfDay,
@@ -94,6 +142,9 @@ export function GardenScene3D({
   graphicsQuality,
   activeCompanion,
   collection,
+  companionMode,
+  celebration = 0,
+  inspectModel = false,
   ensembleMode = false,
   activePlant,
   maturePlants,
@@ -106,6 +157,7 @@ export function GardenScene3D({
   onSelectCompanion,
   onGpuDetected,
 }: GardenScene3DProps) {
+  const meterRef = useRef<ReturnType<typeof poseMeter> | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -134,6 +186,8 @@ export function GardenScene3D({
   const weatherRef = useRef(weather);
   weatherRef.current = weather;
 
+  const companionRef = useRef({ companionMode, celebration });
+  companionRef.current = { companionMode, celebration };
   const studyingRef = useRef(isStudying);
   studyingRef.current = isStudying;
 
@@ -153,7 +207,7 @@ export function GardenScene3D({
   }, [activeCompanion, collection]);
 
   const heroFlightProfile = useMemo(() => {
-    if (!activeCompanion || activeCompanion.category !== "character" || forceSilhouette) {
+    if (inspectModel || !activeCompanion || activeCompanion.category !== "character" || forceSilhouette) {
       return null;
     }
     return getEffectiveFlightProfile(
@@ -161,7 +215,7 @@ export function GardenScene3D({
       activeCompanion.level,
       activeCompanion.evolutionBranch
     );
-  }, [activeCompanion, forceSilhouette]);
+  }, [activeCompanion, forceSilhouette, inspectModel]);
 
   const heroLevel = activeCompanion?.level ?? activePlant?.level ?? 1;
 
@@ -176,7 +230,13 @@ export function GardenScene3D({
   });
 
   useEffect(() => {
-    if (viewMode === "forest") {
+    if (inspectModel) {
+      cameraTargetGoals.current = {
+        camPos: new THREE.Vector3(0, 1.75, 6.6),
+        targetPos: new THREE.Vector3(0, 1.35, 0),
+        dirty: true,
+      };
+    } else if (viewMode === "forest") {
       cameraTargetGoals.current = {
         camPos: new THREE.Vector3(0, 7.8, 15.2),
         targetPos: new THREE.Vector3(0, 1.2, -1.0),
@@ -221,6 +281,8 @@ export function GardenScene3D({
     }
   }, [
     viewMode,
+    inspectModel,
+    activeCompanion?.itemId,
     heroLevel,
     activeCompanion?.category,
     ensembleMode,
@@ -233,7 +295,7 @@ export function GardenScene3D({
     const colSig = visibleCompanions
       .map(
         (c) =>
-          `${c.itemId}:${c.category}:${c.level}:${c.evolutionBranch ?? "none"}:${c.itemId === heroId ? "H" : "C"}`
+          `${c.itemId}:${c.category}:${c.level}:${c.xp}:${c.evolutionBranch ?? "none"}:${c.itemId === heroId ? "H" : "C"}`
       )
       .join(",");
     const activeSig = activePlant
@@ -242,7 +304,7 @@ export function GardenScene3D({
     const matureSig = maturePlants
       .map((p) => `${p.id}:${p.speciesId}:${p.goldenCount > 0 ? 1 : 0}`)
       .join("|");
-    return `${heroId}__${colSig}__${activeSig}__${matureSig}__ens:${ensembleMode ? 1 : 0}__sil:${forceSilhouette ? 1 : 0}`;
+    return `${heroId}__${colSig}__${activeSig}__${matureSig}__inspect:${inspectModel}__ens:${ensembleMode ? 1 : 0}__sil:${forceSilhouette ? 1 : 0}`;
   }, [
     activeCompanion?.itemId,
     visibleCompanions,
@@ -250,16 +312,20 @@ export function GardenScene3D({
     maturePlants,
     goldenChancePct,
     ensembleMode,
+    inspectModel,
     forceSilhouette,
   ]);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const envHandleRef = useRef<GardenEnvironmentHandle | null>(null);
   const rigsRef = useRef<RealisticPlantRig[]>([]);
   const charEntriesRef = useRef<ActiveCharEntry[]>([]);
   const auxObjectsRef = useRef<THREE.Object3D[]>([]);
+  const shaderPool = useRef<ReturnType<typeof characterShaderPool> | null>(null);
+  const previousHero = useRef<AnimeCharacterRig | null>(null);
   const heroCharRigRef = useRef<AnimeCharacterRig | null>(null);
   const finisherRef = useRef<FinisherCutsceneHandle | null>(null);
   const finisherItemIdRef = useRef<string | null>(null);
@@ -284,11 +350,12 @@ export function GardenScene3D({
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
+    renderer.debug.checkShaderErrors = false;
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, gpuProfile.maxDpr));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type =
-      gpuProfile.tier === "low" ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+      gpuProfile.tier === "low" ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
     renderer.domElement.style.display = "block";
@@ -303,6 +370,7 @@ export function GardenScene3D({
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 165);
     camera.position.copy(cameraTargetGoals.current.camPos);
+    rendererRef.current = renderer;
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -338,6 +406,7 @@ export function GardenScene3D({
       }
     }
 
+    shaderPool.current = characterShaderPool(renderer, camera, scene, () => composer?.readBuffer ?? null);
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let pointerDownPos = { x: 0, y: 0 };
@@ -424,18 +493,33 @@ export function GardenScene3D({
     resizeObserver.observe(container);
 
     const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const clock = new THREE.Clock();
+    const owl = createBudOwl();
+    owl.root.position.set(1.06, getTerrainHeight(1.06, .52), .52);
+    scene.add(owl.root);
+    let lastCelebration = companionRef.current.celebration;
+    let t = 0, lastFrame = 0, deadline = 0;
     let rafId = 0;
 
-    const animate = () => {
+    const animate = (now = performance.now()) => {
       rafId = window.requestAnimationFrame(animate);
       if (document.hidden) return;
 
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const t = clock.elapsedTime;
+      const next = nextLobbyFrame(now, deadline);
+      if (next === null && !finisherRef.current) return;
+      deadline = finisherRef.current ? now : next ?? now;
+      const dt = THREE.MathUtils.clamp((now - lastFrame) / 1000, 0, 0.05);
+      lastFrame = now;
+      t += dt;
       const reduceMotion = reducedMotionQuery.matches;
 
       const finisherRunning = Boolean(finisherRef.current);
+      const companion = companionRef.current;
+      owl.root.visible = !!companion.companionMode && !finisherRunning;
+      if (owl.root.visible && companion.companionMode) {
+        const cheer = lastCelebration !== companion.celebration;
+        lastCelebration = companion.celebration;
+        owl.step(dt, companion.companionMode, reduceMotion, cheer);
+      }
       if (finisherRef.current) {
         controls.enabled = false;
         const activeEntry =
@@ -477,7 +561,7 @@ export function GardenScene3D({
       const studyWind = studyingRef.current ? 1.15 : 1.0;
       const totalWind = weatherWind * studyWind;
 
-      envHandle.updateAtmosphere(timeRef.current, w, t, dt, reduceMotion);
+      envHandle.updateAtmosphere(timeRef.current, w, t, dt, reduceMotion, charEntriesRef.current.length > 0);
 
       if (!reduceMotion) {
         updateSharedFloraWind(t, totalWind);
@@ -491,6 +575,20 @@ export function GardenScene3D({
           if (isFinisherActor) continue;
 
           entry.rig.update(t, dt);
+          if (entry.isHero && meterRef.current && !finisherRunning) {
+            const sample = meterRef.current(now);
+            if (sample.frames % 10 === 0) {
+              const payload =
+                sample.frames >= 100
+                  ? {
+                      ...sample,
+                      accessories: inspectAccessories(entry.rig.accessoryGroup, entry.rig.modelRoot),
+                    }
+                  : sample;
+              container.dataset.poseSample = JSON.stringify(payload);
+            }
+            if (sample.frames >= 100) meterRef.current = null;
+          }
           if (entry.flight) {
             const u = ((t * entry.flight.profile.speed) / (Math.PI * 2) + entry.flight.phase) % 1;
             const pose = sampleFlightPose(entry.flight.curve, u, entry.flight.profile.bankFactor);
@@ -518,12 +616,21 @@ export function GardenScene3D({
         }
       }
 
+      if (previousHero.current && !reduceMotion) previousHero.current.update(t, dt);
       controls.update();
       if (composer) {
         composer.render();
       } else {
         renderer.render(scene, camera);
       }
+      (window as unknown as Record<string, unknown>).__cloudGardenMetrics = {
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        programs: renderer.info.programs?.length ?? 0,
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        retainedShaders: shaderPool.current?.retainedCount() ?? 0,
+      };
     };
 
     animate();
@@ -534,10 +641,13 @@ export function GardenScene3D({
       renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
       renderer.domElement.removeEventListener("pointermove", handlePointerMove);
       renderer.domElement.removeEventListener("pointerup", handlePointerUp);
+      scene.remove(owl.root);
+      owl.dispose();
       controls.dispose();
       finisherRef.current?.dispose();
       finisherRef.current = null;
       heroCharRigRef.current = null;
+      releasePrevious(previousHero);
       for (const entry of charEntriesRef.current) {
         scene.remove(entry.rig.root);
         entry.rig.dispose();
@@ -573,7 +683,10 @@ export function GardenScene3D({
       auxObjectsRef.current = [];
       envHandle.dispose();
       envHandleRef.current = null;
+      shaderPool.current?.dispose();
+      shaderPool.current = null;
       composer?.dispose();
+      rendererRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
       sceneRef.current = null;
@@ -593,8 +706,23 @@ export function GardenScene3D({
     const scene = sceneRef.current;
     if (!scene) return;
 
+    meterRef.current = null;
+    if (containerRef.current) {
+      delete containerRef.current.dataset.inspectedModel;
+      delete containerRef.current.dataset.poseSample;
+    }
+    const canHold = activeCompanion?.category === "character" && !heroFlightProfile &&
+      !forceSilhouette && !ensembleMode && !finisherRef.current;
+    if (!canHold) releasePrevious(previousHero);
     heroCharRigRef.current = null;
     for (const entry of charEntriesRef.current) {
+      if (canHold && entry.isHero && !entry.flight && entry.rig.modelRoot.visible &&
+          entry.rig.modelRoot.userData.loadedFile && !previousHero.current) {
+        previousHero.current = entry.rig;
+        entry.rig.auraGroup.visible = false;
+        entry.rig.accessoryGroup.visible = false;
+        continue;
+      }
       scene.remove(entry.rig.root);
       entry.rig.dispose();
       if (entry.flight) {
@@ -646,7 +774,7 @@ export function GardenScene3D({
 
     for (const comp of visibleCompanions) {
       const flightProfile =
-        comp.category === "character" && !forceSilhouette
+        comp.category === "character" && !inspectModel && !forceSilhouette
           ? getEffectiveFlightProfile(comp.item, comp.level, comp.evolutionBranch)
           : null;
       if (flightProfile) {
@@ -676,10 +804,41 @@ export function GardenScene3D({
         });
         charRig.root.position.set(0, 0, 0);
         charRig.root.userData.companionItemId = activeCompanion.itemId;
+        charRig.modelRoot.visible = false;
+        charRig.accessoryGroup.visible = false;
         scene.add(charRig.root);
         heroCharRigRef.current = charRig;
         nextCharEntries.push({ itemId: activeCompanion.itemId, isHero: true, rig: charRig });
-        if (!forceSilhouette) {
+        void charRig.ready.then(async () => {
+          const file = charRig.modelRoot.userData.loadedFile;
+          const renderer = rendererRef.current, camera = cameraRef.current;
+          const current = () => heroCharRigRef.current === charRig;
+          if (!current()) return;
+          try {
+            if (file && renderer && camera) {
+              const isCancelled = () => !current();
+              await Promise.all([
+                shaderPool.current?.compile([charRig.modelRoot, charRig.accessoryGroup], { isCancelled }),
+                uploadTextures(renderer, [charRig.modelRoot, charRig.accessoryGroup], current),
+              ]);
+            }
+          } catch (error) {
+            console.warn("Character warmup failed", error);
+          }
+          if (!current()) return;
+          if (!file) {
+            charRig.auraGroup.visible = false;
+            return;
+          }
+          charRig.modelRoot.visible = true;
+          charRig.accessoryGroup.visible = true;
+          releasePrevious(previousHero);
+          if (inspectModel && heroCharRigRef.current === charRig && containerRef.current) {
+            meterRef.current = poseMeter(charRig.modelRoot);
+            containerRef.current.dataset.inspectedModel = file;
+          }
+        });
+        if (!inspectModel && !forceSilhouette) {
           const badge = `Lv.${activeCompanion.level}/5 · ${activeCompanion.xp} XP`;
           const plate = createFloatingNameplate(activeCompanion.item.name, badge, { isHero: true });
           if (plate) {

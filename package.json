@@ -1,6 +1,6 @@
 {
   "name": "cloud-garden",
-  "version": "2.3.0",
+  "version": "3.0.0",
   "private": true,
   "description": "Cloud Garden - Local-first study garden desktop app for macOS and Windows",
   "author": "Nguyễn Quang Khải",
@@ -16,7 +16,8 @@
     "dist:win": "npm run build:standalone && electron-builder --win --publish never",
     "security:audit": "node scripts/security-audit.mjs",
     "start": "next start",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:browser": "node scripts/build-browser.mjs"
   },
   "dependencies": {
     "@dgreenheck/ez-tree": "^1.1.0",
@@ -43,6 +44,7 @@
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.0",
-    "vitest": "^3.1.0"
+    "vitest": "^3.1.0",
+    "esbuild": "^0.28.2"
   }
 }

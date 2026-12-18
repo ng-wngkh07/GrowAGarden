@@ -108,6 +108,7 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
   const [envMenuOpen, setEnvMenuOpen] = useState(false);
 
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [celebration, setCelebration] = useState(0);
   const [rewardOpen, setRewardOpen] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -317,6 +318,8 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         collection={state.collection}
         activePlant={activePlant}
         maturePlants={state.maturePlants}
+        companionMode={state.activeSession?.status === "paused" ? "rest" : isStudying ? "focus" : "idle"}
+        celebration={celebration}
         isStudying={isStudying}
         goldenChancePct={goldenChancePct}
         finisherSignal={finisherSignal}
@@ -810,7 +813,10 @@ export function CloudGardenApp({ initialState }: { initialState: AppState }) {
         completionResult={completionResult}
         pendingSeedChoices={state.profile.pendingSeedChoices}
         pendingOverflowXp={state.profile.pendingOverflowXp}
-        onClose={() => setRewardOpen(false)}
+        onClose={() => {
+          setRewardOpen(false);
+          if (completionResult) setCelebration(n => n + 1);
+        }}
         onSeedPlanted={refreshState}
         onOpenGacha={() => setGachaOpen(true)}
         onPlayFinisher={(ev) => triggerFinisher(ev)}

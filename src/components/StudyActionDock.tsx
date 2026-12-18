@@ -1,5 +1,6 @@
 "use client";
 
+import { LessonHint } from "./LessonHint";
 import { useEffect, useState } from "react";
 import {
   Play,
@@ -181,6 +182,7 @@ export function StudyActionDock({
 
       {!activeSession ? (
         <div className="game-hud-glass flex w-full flex-col gap-2.5 rounded-3xl p-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <LessonHint />
           <div className="flex flex-wrap items-center gap-1.5 px-1">
             <button
               type="button"

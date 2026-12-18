@@ -44,6 +44,7 @@ const GardenScene3D = dynamic(
 );
 
 type ShowcaseTab = "characters" | "trees" | "flowers" | "environment";
+type CharacterSeriesFilter = "all" | "anime" | "pokemon" | "original";
 
 interface Showcase3DStudioProps {
   onClose?: () => void;
@@ -58,6 +59,8 @@ export function Showcase3DStudio({
   initialGraphicsQuality = "auto",
 }: Showcase3DStudioProps) {
   const [tab, setTab] = useState<ShowcaseTab>("characters");
+  const [charFilter, setCharFilter] = useState<CharacterSeriesFilter>("all");
+  const [inspect, setInspect] = useState(false);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
 
   const [charId, setCharId] = useState<string>(ANIME_CHARACTERS[0]?.id ?? "goku");
@@ -84,8 +87,19 @@ export function Showcase3DStudio({
   const activeCategoryItems = useMemo(() => {
     if (tab === "trees") return TREE_ITEMS;
     if (tab === "flowers") return FLOWER_ITEMS;
+    if (charFilter === "pokemon") {
+      return ANIME_CHARACTERS.filter((c) => c.seriesOrOrigin === "Pokémon");
+    }
+    if (charFilter === "original") {
+      return ANIME_CHARACTERS.filter((c) => c.seriesOrOrigin === "Cloud Garden Originals");
+    }
+    if (charFilter === "anime") {
+      return ANIME_CHARACTERS.filter(
+        (c) => c.seriesOrOrigin !== "Pokémon" && c.seriesOrOrigin !== "Cloud Garden Originals"
+      );
+    }
     return ANIME_CHARACTERS;
-  }, [tab]);
+  }, [tab, charFilter]);
 
   const currentHeroId =
     tab === "trees" ? treeId : tab === "flowers" ? flowerId : charId;
@@ -212,6 +226,8 @@ export function Showcase3DStudio({
       className="relative h-[100dvh] w-screen overflow-hidden bg-[#0F172A] select-none"
     >
       {/* Full-screen live 3D Canvas */}
+      <div className={inspect && tab === "characters" && !ensembleMode && !panelCollapsed && !finisherSignal
+        ? "absolute inset-0 min-[1000px]:left-[414px]" : "absolute inset-0"}>
       <GardenScene3D
         viewMode="nursery"
         timeOfDay={timeOfDay}
@@ -221,6 +237,7 @@ export function Showcase3DStudio({
         activeCompanion={syntheticCompanion}
         collection={ensembleCollection}
         ensembleMode={ensembleMode}
+        inspectModel={inspect && !ensembleMode && tab === "characters"}
         activePlant={null}
         maturePlants={[]}
         isStudying={false}
@@ -235,6 +252,7 @@ export function Showcase3DStudio({
         }}
         onGpuDetected={(info) => setGpuInfo(info)}
       />
+      </div>
 
       {/* Cinematic Finisher Banner */}
       {finisherSignal && (
@@ -297,8 +315,8 @@ export function Showcase3DStudio({
             <Layers className="h-4 w-4" aria-hidden="true" />
             <span>
               {ensembleMode
-                ? `Đang hiện tất cả 10 (${flyingCountInEnsemble} bay)`
-                : "Toàn cảnh 10 Nhân vật (Đất + Bay)"}
+                ? `Đang hiện tất cả ${ANIME_CHARACTERS.length} (${flyingCountInEnsemble} bay)`
+                : `Toàn cảnh ${ANIME_CHARACTERS.length} Nhân vật (Đất + Bay)`}
             </span>
           </button>
           {gpuInfo && (
@@ -399,6 +417,31 @@ export function Showcase3DStudio({
                 <div className="game-hud-muted mb-1.5 text-[11px] font-bold uppercase">
                   Chọn mô hình 3D ({activeCategoryItems.length})
                 </div>
+                {tab === "characters" && (
+                  <div className="mb-1.5 grid grid-cols-4 gap-1 rounded-xl bg-black/6 p-0.5 text-[10px] font-bold">
+                    {(
+                      [
+                        { id: "all", label: `Tất cả (${ANIME_CHARACTERS.length})` },
+                        { id: "anime", label: "Anime" },
+                        { id: "pokemon", label: "Pokémon" },
+                        { id: "original", label: "Originals" },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setCharFilter(f.id)}
+                        className={`rounded-lg px-1.5 py-1 transition ${
+                          charFilter === f.id
+                            ? "bg-[#15251D] text-white shadow-sm"
+                            : "text-[#475D51] hover:bg-black/5"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="grid max-h-36 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
                   {activeCategoryItems.map((item) => {
                     const selected = item.id === currentHeroId;
@@ -427,6 +470,13 @@ export function Showcase3DStudio({
                 </div>
               </div>
 
+              {tab === "characters" && !ensembleMode && (
+                <button type="button" aria-pressed={inspect}
+                  className="game-btn-surface min-h-10 rounded-xl px-3 text-sm font-bold"
+                  onClick={() => setInspect(v => !v)}>
+                  {inspect ? "Trở về sảnh mô phỏng" : "Xem toàn thân"}
+                </button>
+              )}
               {/* Stage / Level 1..5 Selector */}
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-[11px]">

@@ -1,3 +1,12 @@
+import { fitSkinAsync, restMotion } from "./characterFit";
+import { normalizeCharacterMaterials } from "./characterShaderPool";
+import { lobbyClipName, pickLobbyClip } from "./lobby";
+import {
+  buildStageAccessories,
+  syncAccessoryAnchors,
+  type AnimatedPart,
+  type BoneAnchor,
+} from "./stageAccessories";
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
@@ -17,6 +26,7 @@ export type CharacterPoseMode =
 export interface AnimeCharacterRig {
   root: THREE.Group;
   modelRoot: THREE.Group;
+  accessoryGroup: THREE.Group;
   auraGroup: THREE.Group;
   ready: Promise<void>;
   getLocalAttackOrigin: () => THREE.Vector3;
@@ -30,12 +40,11 @@ export interface CharacterGlbSpec {
   url: string;
   targetHeight: number;
   yawOffset: number;
+  pitchOffset?: number;
   attackOrigin: [number, number, number];
-  auraColor: string;
-  secondaryAura?: string;
 }
 
-interface SemanticBones {
+export interface SemanticBones {
   head?: THREE.Bone;
   spine?: THREE.Bone;
   rightArm?: THREE.Bone;
@@ -47,8 +56,16 @@ interface SemanticBones {
   restQuat: Map<THREE.Bone, THREE.Quaternion>;
 }
 
+interface CachedGlbEntry {
+  promise: Promise<GLTF>;
+  gltf?: GLTF;
+  refs: number;
+  evicted: boolean;
+}
+
+const MAX_GLB_CACHE = 6;
 let sharedLoader: GLTFLoader | null = null;
-const GLB_CACHE = new Map<string, Promise<GLTF>>();
+const GLB_CACHE = new Map<string, CachedGlbEntry>();
 
 function getGlbLoader(): GLTFLoader {
   if (sharedLoader) return sharedLoader;
@@ -61,31 +78,155 @@ function getGlbLoader(): GLTFLoader {
   return sharedLoader;
 }
 
-function computeExactRenderedBox(root: THREE.Object3D): THREE.Box3 {
+const TEXTURE_SLOTS = [
+  "map",
+  "normalMap",
+  "roughnessMap",
+  "metalnessMap",
+  "emissiveMap",
+  "aoMap",
+  "alphaMap",
+  "bumpMap",
+  "displacementMap",
+  "lightMap",
+  "specularIntensityMap",
+  "specularColorMap",
+  "sheenColorMap",
+  "sheenRoughnessMap",
+  "clearcoatMap",
+  "clearcoatNormalMap",
+  "clearcoatRoughnessMap",
+  "anisotropyMap",
+  "transmissionMap",
+  "thicknessMap",
+  "iridescenceMap",
+  "iridescenceThicknessMap",
+] as const;
+
+function disposeGlbResources(gltf: GLTF) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+
+  gltf.scene.traverse((obj) => {
+    if (obj instanceof THREE.SkinnedMesh) {
+      obj.skeleton?.dispose();
+    }
+    if (obj instanceof THREE.Mesh) {
+      if (obj.geometry) geometries.add(obj.geometry);
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        materials.add(m);
+        const rec = m as unknown as Record<string, unknown>;
+        for (const slot of TEXTURE_SLOTS) {
+          const tex = rec[slot];
+          if (tex instanceof THREE.Texture && !tex.isRenderTargetTexture) {
+            textures.add(tex);
+          }
+        }
+      }
+    }
+  });
+
+  for (const g of geometries) g.dispose();
+  for (const m of materials) m.dispose();
+  for (const t of textures) t.dispose();
+}
+
+function pruneUnusedHierarchy(gltf: GLTF) {
+  const keep = new Set<THREE.Object3D>([gltf.scene]);
+  const markAncestors = (node: THREE.Object3D | null) => {
+    let cur = node;
+    while (cur && !keep.has(cur)) {
+      keep.add(cur);
+      cur = cur.parent;
+    }
+  };
+
+  gltf.scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      markAncestors(obj);
+      if (obj instanceof THREE.SkinnedMesh && obj.skeleton) {
+        for (const bone of obj.skeleton.bones) {
+          markAncestors(bone);
+        }
+      }
+    }
+  });
+
+  const pruneChildren = (parent: THREE.Object3D) => {
+    for (let i = parent.children.length - 1; i >= 0; i--) {
+      const child = parent.children[i];
+      if (!keep.has(child)) {
+        parent.remove(child);
+      } else {
+        pruneChildren(child);
+      }
+    }
+  };
+  pruneChildren(gltf.scene);
+
+  if (gltf.animations && gltf.animations.length > 2) {
+    const keepClips = new Set<THREE.AnimationClip>();
+    const lobby = pickLobbyClip(gltf.animations);
+    if (lobby) keepClips.add(lobby);
+    for (const clip of gltf.animations) {
+      if (
+        lobbyClipName(clip.name) ||
+        /attack|slash|cast|punch|kamehameha|spirit_bomb|kaioken|impactrueno|thunder|volt|roar|fire|sprint|dodge|victory|cheer|jump|wave|black_divider|spin_swing|dash|sword/i.test(
+          clip.name
+        )
+      ) {
+        keepClips.add(clip);
+      }
+    }
+    if (keepClips.size > 0) {
+      gltf.animations = gltf.animations.filter((c) => keepClips.has(c));
+    }
+  }
+}
+
+async function computeExactRenderedBox(
+  root: THREE.Object3D,
+  disposed: () => boolean,
+): Promise<THREE.Box3> {
   root.updateMatrixWorld(true);
   const box = new THREE.Box3();
   const v = new THREE.Vector3();
 
-  root.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
+  // Pose fitting can touch hundreds of thousands of vertices. Keep the
+  // outgoing hero rendering and abandon stale fits after rapid selections.
+  const meshes: THREE.Mesh[] = [];
+  root.traverse(obj => { if (obj instanceof THREE.Mesh) meshes.push(obj); });
+  let start = performance.now();
+  let remaining = 2048;
+  for (const obj of meshes) {
     const pos = obj.geometry?.attributes?.position;
-    if (!pos) return;
+    if (!pos) continue;
 
     const isSkinned = obj instanceof THREE.SkinnedMesh && obj.skeleton;
     if (isSkinned) {
       obj.skeleton.update();
     }
 
-    const stride = pos.count > 12000 ? 4 : 1;
-    for (let i = 0; i < pos.count; i += stride) {
+    for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
       if (isSkinned) {
         (obj as THREE.SkinnedMesh).applyBoneTransform(i, v);
       }
       v.applyMatrix4(obj.matrixWorld);
       box.expandByPoint(v);
+      if (--remaining === 0) {
+        remaining = 2048;
+        if (performance.now() - start >= 3 && typeof requestAnimationFrame === "function") {
+          await new Promise<number>(resolve => requestAnimationFrame(resolve));
+          if (disposed()) return box;
+          start = performance.now();
+        }
+      }
     }
-  });
+  }
 
   if (box.isEmpty()) {
     box.setFromObject(root);
@@ -93,19 +234,67 @@ function computeExactRenderedBox(root: THREE.Object3D): THREE.Box3 {
   return box;
 }
 
-function loadCachedCharacterGlb(url: string): Promise<GLTF> {
-  const cached = GLB_CACHE.get(url);
-  if (cached) return cached;
+function acquireCachedCharacterGlb(url: string): { promise: Promise<GLTF>; release: () => void } {
+  let entry = GLB_CACHE.get(url);
+  if (entry) {
+    GLB_CACHE.delete(url);
+    GLB_CACHE.set(url, entry);
+  } else {
+    const nextEntry: CachedGlbEntry = {
+      refs: 0,
+      evicted: false,
+      promise: new Promise<GLTF>((resolve, reject) => {
+        getGlbLoader().load(
+          url,
+          async (gltf) => {
+            if (gltf.animations.length > 8 && typeof requestAnimationFrame === "function") {
+              await new Promise<number>((r) => requestAnimationFrame(r));
+            }
+            normalizeCharacterMaterials(gltf.scene);
+            pruneUnusedHierarchy(gltf);
+            nextEntry.gltf = gltf;
+            resolve(gltf);
+            if (nextEntry.evicted && nextEntry.refs === 0) {
+              disposeGlbResources(gltf);
+            }
+          },
+          undefined,
+          (err) => {
+            if (GLB_CACHE.get(url) === nextEntry) GLB_CACHE.delete(url);
+            reject(err);
+          }
+        );
+      }),
+    };
+    GLB_CACHE.set(url, nextEntry);
+    entry = nextEntry;
 
-  const promise = new Promise<GLTF>((resolve, reject) => {
-    getGlbLoader().load(url, resolve, undefined, (err) => {
-      GLB_CACHE.delete(url);
-      reject(err);
-    });
-  });
+    while (GLB_CACHE.size > MAX_GLB_CACHE) {
+      const oldestKey = GLB_CACHE.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = GLB_CACHE.get(oldestKey)!;
+      GLB_CACHE.delete(oldestKey);
+      oldest.evicted = true;
+      if (oldest.refs === 0 && oldest.gltf) {
+        disposeGlbResources(oldest.gltf);
+      }
+    }
+  }
 
-  GLB_CACHE.set(url, promise);
-  return promise;
+  entry.refs++;
+  let released = false;
+  const boundEntry = entry;
+  return {
+    promise: boundEntry.promise,
+    release: () => {
+      if (released) return;
+      released = true;
+      boundEntry.refs = Math.max(0, boundEntry.refs - 1);
+      if (boundEntry.evicted && boundEntry.refs === 0 && boundEntry.gltf) {
+        disposeGlbResources(boundEntry.gltf);
+      }
+    },
+  };
 }
 
 export function resolveCharacterGlb(
@@ -124,14 +313,11 @@ export function resolveCharacterGlb(
         "/models/characters/goku-lv4.glb",
         "/models/characters/goku-lv5.glb",
       ];
-      const colors = ["#FACC15", "#FDE047", "#EF4444", "#38BDF8", "#E2E8F0"];
       return {
         url: urls[lv - 1],
         targetHeight: 2.25,
         yawOffset: 0,
         attackOrigin: [0, 1.28, 0.58],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv === 5 ? "#93C5FD" : lv === 3 ? "#FACC15" : undefined,
       };
     }
 
@@ -143,15 +329,12 @@ export function resolveCharacterGlb(
         "/models/characters/luffy-lv4.glb",
         "/models/characters/luffy-lv5.glb",
       ];
-      const heights = [2.05, 2.1, 2.22, 2.34, 2.38];
-      const colors = ["#DC2626", "#F472B6", "#F59E0B", "#991B1B", "#F8FAFC"];
+      const heights = [2.12, 2.14, 2.22, 2.36, 2.38];
       return {
         url: urls[lv - 1],
         targetHeight: heights[lv - 1],
         yawOffset: 0,
         attackOrigin: [0, 1.25, 0.62],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 4 ? "#EF4444" : undefined,
       };
     }
 
@@ -164,14 +347,11 @@ export function resolveCharacterGlb(
         "/models/characters/doraemon-lv5.glb",
       ];
       const heights = [1.48, 1.52, 1.56, 1.6, 1.66];
-      const colors = ["#38BDF8", "#2DD4BF", "#EC4899", "#0EA5E9", "#FACC15"];
       return {
         url: urls[lv - 1],
         targetHeight: heights[lv - 1],
-        yawOffset: 0,
+        yawOffset: lv === 1 ? Math.PI : 0,
         attackOrigin: [0, 0.92, 0.58],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 3 ? "#EC4899" : undefined,
       };
     }
 
@@ -184,34 +364,28 @@ export function resolveCharacterGlb(
         "/models/characters/pikachu-lv5.glb",
       ];
       const heights = [1.08, 1.32, 1.65, 1.78, 2.55];
-      const colors = ["#FEF08A", "#FACC15", "#F59E0B", "#38BDF8", "#EF4444"];
       return {
         url: urls[lv - 1],
         targetHeight: heights[lv - 1],
         yawOffset: 0,
+        pitchOffset: lv === 2 ? -Math.PI / 2 : 0,
         attackOrigin: [0, lv >= 5 ? 1.55 : 0.92, 0.58],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 4 ? "#FEF08A" : undefined,
       };
     }
 
     case "charizard": {
       let url = "/models/characters/charizard-lv4.glb";
       let targetHeight = 2.45;
-      let auraColor = "#F97316";
 
       if (lv === 1) {
         url = "/models/characters/charizard-lv1.glb";
         targetHeight = 1.22;
-        auraColor = "#F97316";
       } else if (lv === 2) {
         url = "/models/characters/charizard-lv2.glb";
         targetHeight = 1.42;
-        auraColor = "#FACC15";
       } else if (lv === 3) {
         url = "/models/characters/charizard-lv3.glb";
         targetHeight = 1.78;
-        auraColor = "#EF4444";
       } else if (lv === 4) {
         url = "/models/characters/charizard-lv4.glb";
         targetHeight = 2.42;
@@ -220,15 +394,12 @@ export function resolveCharacterGlb(
         if (branch === "mega-x") {
           url = "/models/characters/charizard-mega-x.glb";
           targetHeight = 2.55;
-          auraColor = "#38BDF8";
         } else if (branch === "mega-y") {
           url = "/models/characters/charizard-mega-y.glb";
           targetHeight = 2.6;
-          auraColor = "#F97316";
         } else {
           url = "/models/characters/charizard-gmax.glb";
           targetHeight = 2.95;
-          auraColor = "#EF4444";
         }
       }
 
@@ -237,8 +408,6 @@ export function resolveCharacterGlb(
         targetHeight,
         yawOffset: 0,
         attackOrigin: [0, targetHeight * 0.62, 0.72],
-        auraColor,
-        secondaryAura: "#FDE047",
       };
     }
 
@@ -250,14 +419,11 @@ export function resolveCharacterGlb(
         "/models/characters/ichigo-lv4.glb",
         "/models/characters/ichigo-lv5.glb",
       ];
-      const colors = ["#38BDF8", "#EF4444", "#F8FAFC", "#A855F7", "#FACC15"];
       return {
         url: urls[lv - 1],
         targetHeight: 2.2 + lv * 0.04,
         yawOffset: 0,
         attackOrigin: [0, 1.32, 0.68],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 3 ? "#EF4444" : undefined,
       };
     }
 
@@ -269,14 +435,11 @@ export function resolveCharacterGlb(
         "/models/characters/asta-lv4.glb",
         "/models/characters/asta-lv5.glb",
       ];
-      const colors = ["#94A3B8", "#EF4444", "#DC2626", "#991B1B", "#FF2E43"];
       return {
         url: urls[lv - 1],
         targetHeight: 2.15 + lv * 0.04,
-        yawOffset: -Math.PI / 2,
+        yawOffset: 0,
         attackOrigin: [0, 1.26, 0.68],
-        auraColor: colors[lv - 1],
-        secondaryAura: "#111827",
       };
     }
 
@@ -289,14 +452,11 @@ export function resolveCharacterGlb(
         "/models/characters/naruto-lv5.glb",
       ];
       const heights = [2.02, 2.14, 2.18, 2.24, 2.28];
-      const colors = ["#F97316", "#FB923C", "#FACC15", "#FDE047", "#EF4444"];
       return {
         url: urls[lv - 1],
         targetHeight: heights[lv - 1],
         yawOffset: 0,
         attackOrigin: [0, 1.28, 0.62],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 3 ? "#38BDF8" : undefined,
       };
     }
 
@@ -308,14 +468,143 @@ export function resolveCharacterGlb(
         "/models/characters/gojo-lv4.glb",
         "/models/characters/gojo-lv5.glb",
       ];
-      const colors = ["#38BDF8", "#60A5FA", "#3B82F6", "#EF4444", "#A855F7"];
       return {
         url: urls[lv - 1],
         targetHeight: 2.32,
         yawOffset: 0,
         attackOrigin: [0, 1.36, 0.64],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 4 ? "#EF4444" : undefined,
+      };
+    }
+
+    case "leafboy": {
+      const urls = [
+        "/models/characters/leafboy-lv1.glb",
+        "/models/characters/leafboy-lv2.glb",
+        "/models/characters/leafboy-lv3.glb",
+        "/models/characters/leafboy-lv4.glb",
+        "/models/characters/leafboy-lv5.glb",
+      ];
+      return {
+        url: urls[lv - 1],
+        targetHeight: 1.85 + lv * 0.04,
+        yawOffset: Math.PI,
+        attackOrigin: [0, 1.12, 0.56],
+      };
+    }
+
+    case "elemental-fox": {
+      const urls = [
+        "/models/characters/elemental-fox-lv1.glb",
+        "/models/characters/elemental-fox-lv2.glb",
+        "/models/characters/elemental-fox-lv3.glb",
+        "/models/characters/elemental-fox-lv4.glb",
+        "/models/characters/elemental-fox-lv5.glb",
+      ];
+      return {
+        url: urls[lv - 1],
+        targetHeight: 1.25 + lv * 0.06,
+        yawOffset: 0,
+        attackOrigin: [0, 0.72, 0.68],
+      };
+    }
+
+    case "venusaur": {
+      const heights = [1.05, 1.38, 1.92, 2.18, 2.72];
+      return {
+        url: `/models/characters/venusaur-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.62, 0.72],
+      };
+    }
+
+    case "blastoise": {
+      const heights = [1.08, 1.44, 1.96, 2.18, 2.75];
+      return {
+        url: `/models/characters/blastoise-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.66, 0.68],
+      };
+    }
+
+    case "eevee": {
+      const heights = [0.95, 1.35, 1.38, 1.4, 1.42];
+      return {
+        url: `/models/characters/eevee-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.58, 0.62],
+      };
+    }
+
+    case "mewtwo": {
+      const heights = [2.22, 2.28, 2.34, 2.42, 2.15];
+      return {
+        url: `/models/characters/mewtwo-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.62, 0.66],
+      };
+    }
+
+    case "greninja": {
+      const heights = [1.08, 1.42, 1.95, 2.04, 2.16];
+      return {
+        url: `/models/characters/greninja-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.6, 0.68],
+      };
+    }
+
+    case "gardevoir": {
+      const heights = [1.06, 1.44, 2.02, 2.12, 2.16];
+      return {
+        url: `/models/characters/gardevoir-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.62, 0.64],
+      };
+    }
+
+    case "blaziken": {
+      const heights = [1.04, 1.45, 2.08, 2.18, 2.22];
+      return {
+        url: `/models/characters/blaziken-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.62, 0.68],
+      };
+    }
+
+    case "swampert": {
+      const heights = [1.02, 1.42, 1.96, 2.22, 2.26];
+      return {
+        url: `/models/characters/swampert-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.56, 0.72],
+      };
+    }
+
+    case "metagross": {
+      const heights = [1.12, 1.48, 2.05, 2.1, 2.38];
+      return {
+        url: `/models/characters/metagross-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: lv === 4 ? Math.PI / 2 : 0,
+        attackOrigin: [0, heights[lv - 1] * 0.56, 0.75],
+      };
+    }
+
+    case "ninetales": {
+      const heights = [1.15, 1.18, 1.65, 1.68, 1.72];
+      return {
+        url: `/models/characters/ninetales-lv${lv}.glb`,
+        targetHeight: heights[lv - 1],
+        yawOffset: 0,
+        attackOrigin: [0, heights[lv - 1] * 0.58, 0.68],
       };
     }
 
@@ -328,30 +617,14 @@ export function resolveCharacterGlb(
         "/models/characters/tanjiro-lv4.glb",
         "/models/characters/tanjiro-lv5.glb",
       ];
-      const colors = ["#38BDF8", "#06B6D4", "#F97316", "#EF4444", "#FACC15"];
       return {
         url: urls[lv - 1],
         targetHeight: 2.18,
         yawOffset: 0,
         attackOrigin: [0, 1.25, 0.68],
-        auraColor: colors[lv - 1],
-        secondaryAura: lv >= 3 ? "#FACC15" : undefined,
       };
     }
   }
-}
-
-function makeAuraRing(radius: number, tube: number, color: string, opacity = 0.72): THREE.Mesh {
-  return new THREE.Mesh(
-    new THREE.TorusGeometry(radius, tube, 10, 48),
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
 }
 
 function discoverSkeletonBones(root: THREE.Object3D): SemanticBones {
@@ -366,73 +639,105 @@ function discoverSkeletonBones(root: THREE.Object3D): SemanticBones {
 
   const find = (patterns: RegExp[]): THREE.Bone | undefined => {
     for (const pat of patterns) {
-      const hit = allBones.find((b) => pat.test(b.name));
+      const hit = allBones.find((b) => pat.test(b.name.replace(/^\d+\s+/, "")));
       if (hit) return hit;
     }
     return undefined;
   };
 
-  bones.head = find([/head$/i, /mixamorig:head$/i, /bip001\s*head$/i, /head_?\d*$/i]);
-  bones.spine = find([/spine2/i, /spine1/i, /spine/i, /chest/i]);
+  bones.head = find([
+    /head$/i,
+    /mixamorig:head$/i,
+    /bip001\s*head(_\d+)?$/i,
+    /^head(_joint)?(_\d+)?$/i,
+    /head_?\d*$/i,
+  ]);
+  bones.spine = find([
+    /^chest(_\d+)?$/i,
+    /spine2(_joint)?(_\d+)?$/i,
+    /upperchest/i,
+    /spine1(_joint)?(_\d+)?$/i,
+    /spine_02(_\d+)?$/i,
+    /spine_01(_\d+)?$/i,
+    /spine(_\d+)?$/i,
+  ]);
   bones.rightArm = find([
     /mixamorig:rightarm/i,
     /bip001\s*r\s*upperarm/i,
     /g_uparm_r/i,
     /^r_clavical_joint/i,
-    /^rightupperarm$/i,
-    /^r_arm_\d+$/i,
+    /^r_shoulder_joint/i,
+    /^rightupperarm/i,
+    /^r_upperarm/i,
+    /^right\s*arm(_\d+)?$/i,
+    /^r_arm(_\d+)?$/i,
     /^rarm/i,
     /right_?arm/i,
     /upper_?arm_?r/i,
+    /arm\.r$/i,
   ]);
   bones.rightForeArm = find([
     /mixamorig:rightforearm/i,
     /bip001\s*r\s*forearm/i,
     /g_lowarm_r/i,
-    /^rightlowerarm$/i,
-    /^r_elbow_joint/i,
+    /^rightlowerarm/i,
+    /^r_forearm/i,
+    /^right\s*elbow(_\d+)?$/i,
+    /^r_elbow/i,
     /^rforearm/i,
     /right_?forearm/i,
     /lower_?arm_?r/i,
+    /forearm\.r$/i,
   ]);
   bones.rightHand = find([
-    /mixamorig:righthand$/i,
-    /bip001\s*r\s*hand$/i,
-    /g_hand_r$/i,
-    /^righthand$/i,
+    /mixamorig:righthand/i,
+    /bip001\s*r\s*hand/i,
+    /g_hand_r/i,
+    /^righthand/i,
+    /^right\s*wrist(_\d+)?$/i,
     /^r_hand/i,
     /^rhand/i,
-    /right_?hand$/i,
+    /right_?hand/i,
+    /hand\.r$/i,
   ]);
   bones.leftArm = find([
     /mixamorig:leftarm/i,
     /bip001\s*l\s*upperarm/i,
     /g_uparm_l/i,
     /^l_clavical_joint/i,
-    /^leftupperarm$/i,
-    /^l_arm_\d+$/i,
+    /^l_shoulder_joint/i,
+    /^leftupperarm/i,
+    /^l_upperarm/i,
+    /^left\s*arm(_\d+)?$/i,
+    /^l_arm(_\d+)?$/i,
     /^larm/i,
     /left_?arm/i,
     /upper_?arm_?l/i,
+    /arm\.l$/i,
   ]);
   bones.leftForeArm = find([
     /mixamorig:leftforearm/i,
     /bip001\s*l\s*forearm/i,
     /g_lowarm_l/i,
-    /^leftlowerarm$/i,
-    /^l_elbow_joint/i,
+    /^leftlowerarm/i,
+    /^l_forearm/i,
+    /^left\s*elbow(_\d+)?$/i,
+    /^l_elbow/i,
     /^lforearm/i,
     /left_?forearm/i,
     /lower_?arm_?l/i,
+    /forearm\.l$/i,
   ]);
   bones.leftHand = find([
-    /mixamorig:lefthand$/i,
-    /bip001\s*l\s*hand$/i,
-    /g_hand_l$/i,
-    /^lefthand$/i,
+    /mixamorig:lefthand/i,
+    /bip001\s*l\s*hand/i,
+    /g_hand_l/i,
+    /^lefthand/i,
+    /^left\s*wrist(_\d+)?$/i,
     /^l_hand/i,
     /^lhand/i,
-    /left_?hand$/i,
+    /left_?hand/i,
+    /hand\.l$/i,
   ]);
   return bones;
 }
@@ -500,15 +805,24 @@ function relaxHorizontalTPoseArms(root: THREE.Object3D, bones: SemanticBones) {
 
     const dir = p1.sub(p0).normalize();
 
-    // Only adjust if arm is nearly horizontal (T-pose)
-    if (Math.abs(dir.y) < 0.38 && Math.abs(dir.x) > 0.65) {
-      desired.set(Math.sign(dir.x) * 0.38, -0.92, 0.1).normalize();
+    // Relax horizontal T-pose or wide A-pose arms naturally down at sides (skip already-lowered arms)
+    if (dir.y > -0.55 && dir.y < 0.52 && Math.abs(dir.x) > 0.42) {
+      desired.set(Math.sign(dir.x) * 0.24, -0.96, dir.z > 0.55 ? 0.42 : 0.14).normalize();
       deltaWorld.setFromUnitVectors(dir, desired);
       armBone.parent.getWorldQuaternion(parentWorldQuat);
       invParentQuat.copy(parentWorldQuat).invert();
       deltaLocal.copy(invParentQuat).multiply(deltaWorld).multiply(parentWorldQuat);
       armBone.quaternion.premultiply(deltaLocal);
       bones.restQuat.set(armBone, armBone.quaternion.clone());
+
+      const foreArm = armBone === bones.rightArm ? bones.rightForeArm : bones.leftForeArm;
+      if (foreArm) {
+        const sign = armBone === bones.rightArm ? -1 : 1;
+        _deltaEuler.set(-0.16, sign * 0.08, 0, "XYZ");
+        _deltaQuat.setFromEuler(_deltaEuler);
+        foreArm.quaternion.multiply(_deltaQuat);
+        bones.restQuat.set(foreArm, foreArm.quaternion.clone());
+      }
     }
   }
   root.updateMatrixWorld(true);
@@ -518,28 +832,13 @@ function isStaticPlaceholderClip(clip: THREE.AnimationClip): boolean {
   return clip.tracks.length === 0 || clip.tracks.every((t) => t.times.length <= 2);
 }
 
-function pickIdleClip(characterId: string, clips: THREE.AnimationClip[]): THREE.AnimationClip | null {
-  if (!clips.length) return null;
-  if (characterId === "pikachu" && clips.length === 1 && /impactrueno/i.test(clips[0].name)) {
-    return null;
-  }
-  const nonBind = clips.filter((c) => !/^mixamo\.com$/i.test(c.name) && !isStaticPlaceholderClip(c));
-  const pool = nonBind.length > 0 ? nonBind : clips.filter((c) => !/^mixamo\.com$/i.test(c.name));
-  const finalPool = pool.length > 0 ? pool : clips;
-  return (
-    finalPool.find((c) => /^idle$|^standing$|waiting|wait|breath|dynamic/i.test(c.name)) ??
-    finalPool.find((c) => /idle|stand/i.test(c.name)) ??
-    finalPool[0]
-  );
-}
-
 function pickAttackClip(characterId: string, clips: THREE.AnimationClip[]): THREE.AnimationClip | null {
   if (!clips.length) return null;
   const animated = clips.filter((c) => !isStaticPlaceholderClip(c));
   if (animated.length === 0) return null;
   const patterns: Record<string, RegExp[]> = {
     asta: [/black_divider/i, /jump_spin_swing/i, /spin_swing/i, /attack_combo/i, /^attack$/i],
-    ichigo: [/attack_1/i, /slash|swing|attack/i],
+    ichigo: [/getsuga/i, /slashheavy/i, /slashcombo/i, /slash1/i, /attack_1/i, /slash|swing|attack/i],
     goku: [/kamehameha/i, /spirit_bomb/i, /kaioken/i, /attack|cast/i],
     luffy: [/punch_cross/i, /^punch$/i, /kick_roundhouse/i, /attack/i],
     gojo: [/^cast$/i, /punch_cross/i, /punch_jab/i, /attack/i],
@@ -548,6 +847,10 @@ function pickAttackClip(characterId: string, clips: THREE.AnimationClip[]): THRE
     charizard: [/attack|fire|roar/i],
     tanjiro: [/attack|slash|sprint|dodge/i],
     doraemon: [/victory|cheer|jump|wave/i],
+    "elemental-fox": [/^run$/i, /^walk$/i],
+    venusaur: [/fight/i, /attack/i],
+    mewtwo: [/attack|psych/i],
+    greninja: [/attack|shuriken|slash/i],
   };
   const list = patterns[characterId] ?? [/attack|cast|slash|punch/i];
   for (const pat of list) {
@@ -557,477 +860,29 @@ function pickAttackClip(characterId: string, clips: THREE.AnimationClip[]): THRE
   return null;
 }
 
-function createProceduralSword(options: {
-  length: number;
-  width: number;
-  bladeColor: string;
-  edgeGlow: string;
-  hiltColor: string;
-  guardStyle: "manji" | "katana" | "cleaver" | "broadsword";
-}): THREE.Group {
-  const g = new THREE.Group();
-  const hilt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.025, 0.28, 8),
-    new THREE.MeshStandardMaterial({ color: options.hiltColor, roughness: 0.7 })
-  );
-  hilt.position.y = -0.14;
-  g.add(hilt);
-
-  const guardMat = new THREE.MeshStandardMaterial({
-    color: options.guardStyle === "manji" ? "#111827" : "#D4AF37",
-    metalness: 0.65,
-    roughness: 0.3,
-  });
-  const guard = new THREE.Mesh(
-    new THREE.BoxGeometry(options.width * 2.1, 0.035, options.width * 1.4),
-    guardMat
-  );
-  g.add(guard);
-
-  const bladeMat = new THREE.MeshStandardMaterial({
-    color: options.bladeColor,
-    emissive: options.edgeGlow,
-    emissiveIntensity: 0.45,
-    metalness: 0.6,
-    roughness: 0.25,
-  });
-  const blade = new THREE.Mesh(
-    new THREE.BoxGeometry(options.width, options.length, 0.022),
-    bladeMat
-  );
-  blade.position.y = options.length / 2;
-  g.add(blade);
-
-  const tip = new THREE.Mesh(
-    new THREE.ConeGeometry(options.width * 0.55, options.width * 1.4, 4),
-    bladeMat
-  );
-  tip.rotation.y = Math.PI / 4;
-  tip.position.y = options.length + options.width * 0.7;
-  g.add(tip);
-
-  return g;
-}
-
-function createDemonWing(span: number, mirrorSign: 1 | -1): THREE.Group {
-  const wing = new THREE.Group();
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: "#090A0F",
-    emissive: "#7F1D1D",
-    emissiveIntensity: 0.35,
-    roughness: 0.42,
-    side: THREE.DoubleSide,
-  });
-  const edgeMat = new THREE.MeshBasicMaterial({
-    color: "#EF4444",
-    transparent: true,
-    opacity: 0.85,
-  });
-
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  shape.lineTo(mirrorSign * span * 0.45, span * 0.42);
-  shape.lineTo(mirrorSign * span, span * 0.24);
-  shape.lineTo(mirrorSign * span * 0.72, -span * 0.14);
-  shape.lineTo(mirrorSign * span * 0.42, -span * 0.04);
-  shape.lineTo(mirrorSign * span * 0.22, -span * 0.22);
-  shape.closePath();
-
-  const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), darkMat);
-  const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.032, span * 0.88, 6), edgeMat);
-  strut.rotation.z = mirrorSign * -1.12;
-  strut.position.set(mirrorSign * span * 0.42, span * 0.18, 0.01);
-  wing.add(mesh, strut);
-  return wing;
-}
-
-function createCurvedHorn(scale = 1): THREE.Mesh {
-  const horn = new THREE.Mesh(
-    new THREE.ConeGeometry(0.045 * scale, 0.28 * scale, 8),
-    new THREE.MeshStandardMaterial({
-      color: "#F8FAFC",
-      emissive: "#E2E8F0",
-      emissiveIntensity: 0.2,
-      roughness: 0.3,
-    })
-  );
-  return horn;
-}
-
-function attachStageAccessories(options: {
-  characterId: string;
-  level: number;
-  silhouette: boolean;
-  modelRoot: THREE.Group;
-  weaponPivot: THREE.Group;
-  bones: SemanticBones;
-  animatedParts: Array<{ obj: THREE.Object3D; kind: "spinY" | "spinZ" | "float" | "bob" | "flap"; speed: number }>;
-  disposables: THREE.Object3D[];
-}) {
-  const { characterId, level, silhouette, modelRoot, weaponPivot, bones, animatedParts, disposables } = options;
-  if (silhouette) return;
-
-  const track = (obj: THREE.Object3D) => {
-    disposables.push(obj);
-    return obj;
+function cloneSource(scene: THREE.Group) {
+  const instance = SkeletonUtils.clone(scene);
+  const clonedMaterials = new Map<THREE.Material, THREE.Material>();
+  const cloneMat = (mat: THREE.Material): THREE.Material => {
+    const existing = clonedMaterials.get(mat);
+    if (existing) return existing;
+    const copy = mat.clone();
+    copy.userData = { ...copy.userData, cloudGardenClonedMat: true };
+    clonedMaterials.set(mat, copy);
+    return copy;
   };
-
-  if (characterId === "ichigo") {
-    // Ichigo: Lv1 Zangetsu cleaver, Lv2 Tensa Zangetsu katana, Lv3 Hollow Mask, Lv4 Mugetsu blade, Lv5 Horn + Dual Zangetsu
-    if (level === 1) {
-      loadCachedCharacterGlb("/models/characters/zangetsu-hd.glb")
-        .then((gltf) => {
-          const sword = SkeletonUtils.clone(gltf.scene);
-          sword.scale.setScalar(0.55);
-          sword.rotation.set(0.2, 0, -0.35);
-          if (bones.rightHand) {
-            sword.position.set(0, 0.05, 0);
-            bones.rightHand.add(track(sword));
-          } else {
-            sword.position.set(0.45, 1.15, 0.22);
-            weaponPivot.add(track(sword));
-          }
-        })
-        .catch(() => {});
-    } else if (level === 2) {
-      const bankaiBlade = track(
-        createProceduralSword({
-          length: 1.45,
-          width: 0.045,
-          bladeColor: "#0F172A",
-          edgeGlow: "#EF4444",
-          hiltColor: "#DC2626",
-          guardStyle: "manji",
-        })
-      );
-      if (bones.rightHand) {
-        bankaiBlade.rotation.set(Math.PI / 2, 0, 0);
-        bones.rightHand.add(bankaiBlade);
-      } else {
-        bankaiBlade.position.set(0.42, 1.05, 0.35);
-        bankaiBlade.rotation.set(0.5, 0, -0.35);
-        weaponPivot.add(bankaiBlade);
-      }
-    } else if (level === 3) {
-      const mask = track(
-        new THREE.Mesh(
-          new THREE.SphereGeometry(0.19, 14, 12, 0, Math.PI, 0, Math.PI * 0.78),
-          new THREE.MeshStandardMaterial({ color: "#F8FAFC", roughness: 0.35 })
-        )
-      );
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.03, 0.19, 0.04),
-        new THREE.MeshBasicMaterial({ color: "#DC2626" })
-      );
-      stripe.position.set(0.06, 0.04, 0.17);
-      mask.add(stripe);
-      if (bones.head) {
-        mask.position.set(0, 0.06, 0.08);
-        bones.head.add(mask);
-      } else {
-        mask.position.set(0, 1.98, 0.14);
-        modelRoot.add(mask);
-      }
-    } else if (level === 4) {
-      const mugetsuBlade = track(
-        createProceduralSword({
-          length: 1.55,
-          width: 0.075,
-          bladeColor: "#111827",
-          edgeGlow: "#A855F7",
-          hiltColor: "#090D16",
-          guardStyle: "katana",
-        })
-      );
-      mugetsuBlade.position.set(0.45, 1.1, 0.35);
-      mugetsuBlade.rotation.set(0.45, 0, -0.4);
-      weaponPivot.add(mugetsuBlade);
-    } else {
-      // Lv5 True Bankai: Horn of Salvation + Dual Zangetsu
-      const horn = track(createCurvedHorn(1.15));
-      horn.rotation.set(0.4, 0, -0.42);
-      if (bones.head) {
-        horn.position.set(-0.09, 0.19, 0.05);
-        bones.head.add(horn);
-      } else {
-        horn.position.set(-0.14, 2.18, 0.08);
-        modelRoot.add(horn);
-      }
-      const mainBlade = track(
-        createProceduralSword({
-          length: 1.5,
-          width: 0.11,
-          bladeColor: "#111827",
-          edgeGlow: "#FACC15",
-          hiltColor: "#F8FAFC",
-          guardStyle: "cleaver",
-        })
-      );
-      mainBlade.position.set(0.46, 1.12, 0.36);
-      mainBlade.rotation.set(0.55, 0, -0.32);
-      const offBlade = track(
-        createProceduralSword({
-          length: 0.95,
-          width: 0.065,
-          bladeColor: "#E2E8F0",
-          edgeGlow: "#38BDF8",
-          hiltColor: "#1E293B",
-          guardStyle: "katana",
-        })
-      );
-      offBlade.position.set(-0.46, 1.05, 0.32);
-      offBlade.rotation.set(0.5, 0, 0.38);
-      weaponPivot.add(mainBlade, offBlade);
-    }
-  } else if (characterId === "asta") {
-    if (level === 1) {
-      loadCachedCharacterGlb("/models/characters/asta-demon-slayer.glb")
-        .then((gltf) => {
-          const sword = SkeletonUtils.clone(gltf.scene);
-          sword.scale.setScalar(0.85);
-          sword.position.set(0.44, 1.1, 0.25);
-          sword.rotation.set(0.35, 0, -0.45);
-          weaponPivot.add(track(sword));
-        })
-        .catch(() => {});
-    }
-    if (level >= 2) {
-      // Devil Horns (1 at Lv2-3, 2 at Lv4, 4 at Lv5)
-      const hornCount = level >= 5 ? 4 : level >= 4 ? 2 : 1;
-      for (let i = 0; i < hornCount; i++) {
-        const horn = track(
-          new THREE.Mesh(
-            new THREE.ConeGeometry(0.04, 0.24, 7),
-            new THREE.MeshStandardMaterial({ color: "#111827", emissive: "#DC2626", emissiveIntensity: 0.45 })
-          )
-        );
-        const side = i % 2 === 0 ? 1 : -1;
-        const tier = Math.floor(i / 2);
-        horn.position.set(side * (0.12 + tier * 0.08), 2.02 + tier * 0.06, 0.06 - tier * 0.05);
-        horn.rotation.set(0.35, 0, side * -0.45);
-        modelRoot.add(horn);
-      }
-
-      // Demon Wings (1 wing at Lv2-3, 2 wings at Lv4, 4 wings at Lv5)
-      const wingPairs = level >= 5 ? 2 : level >= 4 ? 1 : 0;
-      if (level <= 3) {
-        const singleWing = track(createDemonWing(0.95, 1));
-        singleWing.position.set(0.14, 1.48, -0.18);
-        modelRoot.add(singleWing);
-        animatedParts.push({ obj: singleWing, kind: "flap", speed: 3.2 });
-      } else {
-        for (let p = 0; p < wingPairs; p++) {
-          for (const side of [1, -1] as const) {
-            const w = track(createDemonWing(1.05 - p * 0.2, side));
-            w.position.set(side * 0.14, 1.52 - p * 0.26, -0.18 - p * 0.05);
-            w.rotation.z = side * (p === 0 ? 0.18 : -0.22);
-            modelRoot.add(w);
-            animatedParts.push({ obj: w, kind: "flap", speed: 3.6 + p * 0.8 });
-          }
-        }
+  instance.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.userData.cloudGardenSourceMesh = true;
+      obj.receiveShadow = false;
+      if (Array.isArray(obj.material)) {
+        obj.material = obj.material.map(cloneMat);
+      } else if (obj.material) {
+        obj.material = cloneMat(obj.material);
       }
     }
-    if (level >= 3) {
-      // Glowing Black Divider Energy Blade Extension + 5-Leaf Grimoire
-      const dividerGlow = track(
-        new THREE.Mesh(
-          new THREE.BoxGeometry(0.16, 1.65, 0.04),
-          new THREE.MeshBasicMaterial({
-            color: "#EF4444",
-            transparent: true,
-            opacity: 0.72,
-            blending: THREE.AdditiveBlending,
-          })
-        )
-      );
-      dividerGlow.position.set(0.42, 1.42, 0.55);
-      dividerGlow.rotation.set(0.65, 0, -0.28);
-      weaponPivot.add(dividerGlow);
-
-      const grimoire = track(
-        new THREE.Mesh(
-          new THREE.BoxGeometry(0.24, 0.32, 0.06),
-          new THREE.MeshStandardMaterial({ color: "#18181B", emissive: "#DC2626", emissiveIntensity: 0.55 })
-        )
-      );
-      grimoire.position.set(-0.68, 1.25, 0.12);
-      grimoire.rotation.set(0.25, 0.4, 0.1);
-      modelRoot.add(grimoire);
-      animatedParts.push({ obj: grimoire, kind: "bob", speed: 2.4 });
-    }
-  } else if (characterId === "tanjiro") {
-    // Articulated Nichirin Katana (Water Lv1-2, Hinokami Fire Lv3-5)
-    const nichirin = track(
-      createProceduralSword({
-        length: 1.18,
-        width: 0.042,
-        bladeColor: level >= 4 ? "#991B1B" : "#111827",
-        edgeGlow: level >= 3 ? "#F97316" : "#38BDF8",
-        hiltColor: "#0F172A",
-        guardStyle: "katana",
-      })
-    );
-    nichirin.position.set(0.42, 1.08, 0.38);
-    nichirin.rotation.set(0.55, 0, -0.26);
-    weaponPivot.add(nichirin);
-  } else if (characterId === "doraemon") {
-    if (level === 1) {
-      // Take-copter spinning propeller on top of head
-      const copter = track(new THREE.Group());
-      const stem = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, 0.22, 8),
-        new THREE.MeshStandardMaterial({ color: "#FACC15" })
-      );
-      const blade = new THREE.Mesh(
-        new THREE.BoxGeometry(0.64, 0.02, 0.08),
-        new THREE.MeshStandardMaterial({ color: "#FDE047" })
-      );
-      blade.position.y = 0.11;
-      copter.add(stem, blade);
-      copter.position.set(0, 1.56, 0);
-      modelRoot.add(copter);
-      animatedParts.push({ obj: blade, kind: "spinY", speed: 18 });
-    } else if (level === 2) {
-      // Big/Small Light flashlight
-      const lightTool = track(
-        new THREE.Mesh(
-          new THREE.CylinderGeometry(0.09, 0.05, 0.28, 12),
-          new THREE.MeshStandardMaterial({ color: "#EF4444", emissive: "#2DD4BF", emissiveIntensity: 0.35 })
-        )
-      );
-      lightTool.rotation.x = Math.PI / 2;
-      lightTool.position.set(0.48, 0.88, 0.32);
-      weaponPivot.add(lightTool);
-    } else if (level === 3) {
-      // Real 3D Anywhere Door GLB normalized cleanly behind Doraemon
-      loadCachedCharacterGlb("/models/characters/doraemon-door.glb")
-        .then((gltf) => {
-          const door = SkeletonUtils.clone(gltf.scene);
-          const rawBox = computeExactRenderedBox(door);
-          const rawSize = new THREE.Vector3();
-          rawBox.getSize(rawSize);
-          const normScale = rawSize.y > 0.0001 ? 1.85 / rawSize.y : 0.85;
-          door.scale.setScalar(normScale);
-          const finalBox = computeExactRenderedBox(door);
-          const center = new THREE.Vector3();
-          finalBox.getCenter(center);
-          door.position.set(-1.35 - center.x, -finalBox.min.y, -0.85 - center.z);
-          door.rotation.set(0, 0.35, 0);
-          modelRoot.add(track(door));
-        })
-        .catch(() => {});
-    } else if (level === 4) {
-      // Air Cannon barrel on arm
-      const cannon = track(
-        new THREE.Mesh(
-          new THREE.CylinderGeometry(0.14, 0.11, 0.42, 16),
-          new THREE.MeshStandardMaterial({ color: "#F8FAFC", emissive: "#38BDF8", emissiveIntensity: 0.3 })
-        )
-      );
-      cannon.rotation.x = Math.PI / 2;
-      cannon.position.set(0.48, 0.9, 0.35);
-      weaponPivot.add(cannon);
-    } else {
-      // Lv5 Future Gadget Ring
-      const gadgetRing = track(makeAuraRing(0.85, 0.035, "#FACC15", 0.85));
-      gadgetRing.position.set(0, 0.92, -0.22);
-      modelRoot.add(gadgetRing);
-      animatedParts.push({ obj: gadgetRing, kind: "spinY", speed: 1.8 });
-    }
-  } else if (characterId === "luffy" && level === 5) {
-    // Gear 5 Nika floating white cloud hagoromo scarf
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: "#F8FAFC",
-      emissive: "#E2E8F0",
-      emissiveIntensity: 0.35,
-      roughness: 0.65,
-    });
-    const scarf = track(new THREE.Group());
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 8) * Math.PI * 1.4 - Math.PI * 0.7;
-      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.15, 1), cloudMat);
-      puff.position.set(Math.sin(a) * 0.52, 1.55 + Math.cos(a * 2) * 0.14, -0.18 - Math.cos(a) * 0.2);
-      scarf.add(puff);
-    }
-    modelRoot.add(scarf);
-    animatedParts.push({ obj: scarf, kind: "bob", speed: 2.2 });
-  } else if (characterId === "gojo") {
-    if (level === 3) {
-      // Lv3: Thuật Thức: Thương (Lapse Blue) gravity vortex orb beside right hand
-      const blueVortex = track(new THREE.Group());
-      const core = new THREE.Mesh(
-        new THREE.SphereGeometry(0.18, 20, 16),
-        new THREE.MeshBasicMaterial({
-          color: "#38BDF8",
-          transparent: true,
-          opacity: 0.92,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      const ringA = makeAuraRing(0.32, 0.022, "#7DD3FC", 0.9);
-      ringA.rotation.x = Math.PI / 3;
-      const ringB = makeAuraRing(0.42, 0.016, "#0284C7", 0.78);
-      ringB.rotation.y = Math.PI / 3;
-      blueVortex.add(core, ringA, ringB);
-      blueVortex.position.set(0.56, 1.48, 0.34);
-      modelRoot.add(blueVortex);
-      animatedParts.push({ obj: blueVortex, kind: "spinY", speed: 3.4 });
-      animatedParts.push({ obj: ringA, kind: "spinZ", speed: 5.5 });
-    } else if (level === 4) {
-      // Lv4: Shinjuku Song Cực Thương (Blue) & Hách (Red) orbiting dual spheres
-      const makeCursedOrb = (col: string, ringCol: string) => {
-        const g = new THREE.Group();
-        const s = new THREE.Mesh(
-          new THREE.SphereGeometry(0.17, 18, 14),
-          new THREE.MeshBasicMaterial({
-            color: col,
-            transparent: true,
-            opacity: 0.92,
-            blending: THREE.AdditiveBlending,
-          })
-        );
-        const r = makeAuraRing(0.28, 0.02, ringCol, 0.88);
-        r.rotation.x = Math.PI / 2.5;
-        g.add(s, r);
-        return g;
-      };
-      const blueSphere = track(makeCursedOrb("#38BDF8", "#BAE6FD"));
-      blueSphere.position.set(-0.62, 1.42, 0.3);
-      const redSphere = track(makeCursedOrb("#EF4444", "#FCA5A5"));
-      redSphere.position.set(0.62, 1.42, 0.3);
-      modelRoot.add(blueSphere, redSphere);
-      animatedParts.push({ obj: blueSphere, kind: "spinY", speed: 4.2 });
-      animatedParts.push({ obj: redSphere, kind: "spinY", speed: -4.2 });
-    } else if (level >= 5) {
-      // Lv5: Vô Lượng Không Xứ (Unlimited Void) — Cosmic Domain Halo & Black Hole Singularity
-      const domainHalo = track(new THREE.Group());
-      const voidRingOuter = makeAuraRing(1.12, 0.036, "#A855F7", 0.88);
-      const voidRingInner = makeAuraRing(0.82, 0.024, "#38BDF8", 0.82);
-      const voidSingularity = new THREE.Mesh(
-        new THREE.TorusGeometry(0.56, 0.035, 10, 42),
-        new THREE.MeshBasicMaterial({ color: "#0B0614", transparent: true, opacity: 0.92 })
-      );
-      domainHalo.add(voidRingOuter, voidRingInner, voidSingularity);
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2;
-        const star = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.055, 0),
-          new THREE.MeshBasicMaterial({
-            color: i % 2 === 0 ? "#E879F9" : "#7DD3FC",
-            transparent: true,
-            opacity: 0.9,
-            blending: THREE.AdditiveBlending,
-          })
-        );
-        star.position.set(Math.cos(ang) * 0.98, Math.sin(ang) * 0.98, 0.04);
-        domainHalo.add(star);
-      }
-      domainHalo.position.set(0, 1.44, -0.34);
-      modelRoot.add(domainHalo);
-      animatedParts.push({ obj: voidRingOuter, kind: "spinZ", speed: 1.4 });
-      animatedParts.push({ obj: voidRingInner, kind: "spinZ", speed: -2.1 });
-    }
-  }
+  });
+  return instance;
 }
 
 export function createAnimeCharacterRig(
@@ -1042,116 +897,26 @@ export function createAnimeCharacterRig(
 ): AnimeCharacterRig {
   const root = new THREE.Group();
   const modelRoot = new THREE.Group();
+  const accessoryGroup = new THREE.Group();
   const weaponPivot = new THREE.Group();
   const auraGroup = new THREE.Group();
   modelRoot.add(weaponPivot);
-  root.add(modelRoot, auraGroup);
+  root.add(modelRoot, accessoryGroup, auraGroup);
 
   const clampedLevel = Math.max(1, Math.min(5, Math.round(level)));
   const silhouette = Boolean(options?.silhouette);
   const spec = resolveCharacterGlb(characterId, clampedLevel, options?.evolutionBranch);
 
-  const auraRings: THREE.Object3D[] = [];
-  const orbitOrbs: Array<{
-    mesh: THREE.Object3D;
-    radius: number;
-    speed: number;
-    offset: number;
-    y: number;
-  }> = [];
-  const flameMeshes: THREE.Object3D[] = [];
-  const animatedParts: Array<{ obj: THREE.Object3D; kind: "spinY" | "spinZ" | "float" | "bob" | "flap"; speed: number }> = [];
   const accessoryDisposables: THREE.Object3D[] = [];
+  const cacheReleases: Array<() => void> = [];
 
-  if (!silhouette) {
-    if (clampedLevel >= 2) {
-      const baseRing = makeAuraRing(
-        0.92,
-        0.025 + clampedLevel * 0.008,
-        spec.auraColor,
-        0.35 + clampedLevel * 0.09
-      );
-      baseRing.rotation.x = Math.PI / 2;
-      baseRing.position.y = 0.06;
-      auraGroup.add(baseRing);
-      auraRings.push(baseRing);
-    }
-
-    if (clampedLevel >= 4) {
-      const upperRing = makeAuraRing(
-        1.15,
-        0.032,
-        spec.secondaryAura ?? spec.auraColor,
-        0.58
-      );
-      upperRing.rotation.x = Math.PI / 2;
-      upperRing.position.y = 0.14;
-      auraGroup.add(upperRing);
-      auraRings.push(upperRing);
-    }
-
-    const orbCount = clampedLevel === 5 ? 6 : clampedLevel === 4 ? 4 : clampedLevel === 3 ? 2 : 0;
-    for (let i = 0; i < orbCount; i++) {
-      const isCloud = characterId === "luffy" && clampedLevel === 5;
-      const isDualOrb = characterId === "gojo" && clampedLevel >= 4;
-      const color = isDualOrb
-        ? i % 2 === 0
-          ? "#38BDF8"
-          : "#EF4444"
-        : i % 2 === 0
-          ? spec.auraColor
-          : spec.secondaryAura ?? spec.auraColor;
-
-      const geo = isCloud
-        ? new THREE.DodecahedronGeometry(0.14, 1)
-        : new THREE.OctahedronGeometry(0.08, 0);
-      const orb = new THREE.Mesh(
-        geo,
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: isCloud ? 0.78 : 0.85,
-          blending: isCloud ? THREE.NormalBlending : THREE.AdditiveBlending,
-        })
-      );
-      auraGroup.add(orb);
-      orbitOrbs.push({
-        mesh: orb,
-        radius: isCloud ? 0.62 : 0.95 + (i % 2) * 0.25,
-        speed: isCloud ? 1.1 : 1.7 + i * 0.2,
-        offset: (i / Math.max(1, orbCount)) * Math.PI * 2,
-        y: isCloud ? 1.48 : 0.6 + (i % 3) * 0.45,
-      });
-    }
-
-    if (characterId === "charizard" && clampedLevel <= 2) {
-      const flameRadius = clampedLevel === 2 ? 0.24 : 0.11;
-      const tailFlame = new THREE.Mesh(
-        new THREE.ConeGeometry(flameRadius, flameRadius * 2.4, 10),
-        new THREE.MeshBasicMaterial({
-          color: clampedLevel === 2 ? "#FACC15" : "#FF8C1A",
-          transparent: true,
-          opacity: 0.92,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      tailFlame.position.set(0, clampedLevel === 2 ? 0.68 : 0.52, -0.58);
-      auraGroup.add(tailFlame);
-      flameMeshes.push(tailFlame);
-    }
-
-    if (!options?.disablePointLights) {
-      if (clampedLevel >= 3 || characterId === "gojo") {
-        const auraLight = new THREE.PointLight(spec.auraColor, clampedLevel >= 5 ? 1.5 : 0.9, 5.5, 1.6);
-        auraLight.position.set(0, 1.3, 0.2);
-        auraGroup.add(auraLight);
-      }
-      if (characterId === "gojo" || characterId === "ichigo" || characterId === "asta") {
-        const frontFill = new THREE.PointLight("#F8FAFC", characterId === "gojo" ? 2.1 : 1.85, 6.5, 1.3);
-        frontFill.position.set(characterId === "gojo" ? 0 : 0.4, 1.85, 2.3);
-        auraGroup.add(frontFill);
-      }
-    }
+  // Only the supplied meshes should define the character silhouette.
+  // Preserve neutral face lighting without tinted overlays or bloom wash.
+  if (!silhouette && !options?.disablePointLights) {
+    const fill = characterId === "gojo" || characterId === "ichigo" || characterId === "asta";
+    const frontFill = new THREE.PointLight("#F8FAFC", fill ? (characterId === "gojo" ? 0.75 : 0.7) : 0, 6.5, 1.3);
+    frontFill.position.set(characterId === "gojo" ? 0 : 0.4, 1.85, 2.3);
+    auraGroup.add(frontFill);
   }
 
   if (options?.targetScale) {
@@ -1163,21 +928,37 @@ export function createAnimeCharacterRig(
   let attackAction: THREE.AnimationAction | null = null;
   let activeClipKind: "idle" | "attack" = "idle";
   let bones: SemanticBones = { restQuat: new Map() };
+  const accessoryAnchors: BoneAnchor[] = [];
+  const accessoryAnimated: AnimatedPart[] = [];
   let disposed = false;
   let poseMode: CharacterPoseMode = "idle";
   let poseProgress = 0;
   let hadProceduralBonePose = false;
+  let plant: ((time:number)=>void) | undefined;
+  let breathe: ((t:number)=>void) | undefined;
+  let silMat: THREE.MeshStandardMaterial | null = null;
+  const key = spec.url.split("/").pop()!.replace(".glb","");
 
-  const ready = loadCachedCharacterGlb(spec.url)
-    .then((gltf) => {
+  const mainHandle = acquireCachedCharacterGlb(spec.url);
+  cacheReleases.push(mainHandle.release);
+
+  const ready = mainHandle.promise
+    .then(async (gltf) => {
       if (disposed) return;
 
-      const cloned = SkeletonUtils.clone(gltf.scene);
+      const cloned = cloneSource(gltf.scene);
       const alignPivot = new THREE.Group();
       alignPivot.add(cloned);
       alignPivot.rotation.y = spec.yawOffset;
+      if (spec.pitchOffset) alignPivot.rotation.x = spec.pitchOffset;
+      if (!gltf.scene.getObjectByProperty("isSkinnedMesh", true)) {
+        const bounds = await computeExactRenderedBox(alignPivot, () => disposed);
+        if (disposed) return;
+        plant = await fitSkinAsync(alignPivot, key, bounds, () => disposed);
+        if (disposed) return;
+      }
 
-      const silMat = silhouette
+      silMat = silhouette
         ? new THREE.MeshStandardMaterial({
             color: "#090D14",
             roughness: 0.9,
@@ -1188,7 +969,8 @@ export function createAnimeCharacterRig(
       cloned.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.castShadow = true;
-          obj.receiveShadow = true;
+          // Keep the ground shadow, but never project scene or self shadows onto the character.
+          obj.receiveShadow = false;
           if (silMat) {
             obj.material = silMat;
           } else {
@@ -1197,30 +979,26 @@ export function createAnimeCharacterRig(
               if (m && "map" in m && m.map instanceof THREE.Texture) {
                 m.map.colorSpace = THREE.SRGBColorSpace;
               }
-              if (
-                characterId === "gojo" &&
-                (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) &&
-                m.emissive.r === 0 &&
-                m.emissive.g === 0 &&
-                m.emissive.b === 0
-              ) {
-                m.emissive = new THREE.Color("#1E2233");
-                m.emissiveIntensity = 0.24;
+              if (m instanceof THREE.MeshStandardMaterial && !m.metalnessMap && !m.envMap && m.metalness > 0.55) {
+                m.metalness = Math.min(m.metalness, 0.28);
+                m.roughness = Math.max(m.roughness, 0.38);
               }
             }
           }
         }
       });
 
-      bones = discoverSkeletonBones(cloned);
+      bones = discoverSkeletonBones(alignPivot);
 
       if (!silhouette && gltf.animations && gltf.animations.length > 0) {
         mixer = new THREE.AnimationMixer(cloned);
-        const idleClip = pickIdleClip(characterId, gltf.animations);
+        const idleClip = pickLobbyClip(gltf.animations);
         const atkClip = pickAttackClip(characterId, gltf.animations);
 
         if (idleClip) {
           idleAction = mixer.clipAction(idleClip);
+          const tempo = key === "luffy-lv4" ? .42 : key === "naruto-lv1" ? .62 : .86 + clampedLevel*.034;
+          idleAction.setEffectiveTimeScale(tempo);
           idleAction.play();
           mixer.update(0.05);
         }
@@ -1233,16 +1011,20 @@ export function createAnimeCharacterRig(
 
       if (!idleAction && !silhouette) {
         relaxHorizontalTPoseArms(alignPivot, bones);
+        breathe=restMotion(alignPivot,key,clampedLevel);
       }
 
-      const rawBox = computeExactRenderedBox(alignPivot);
+      const rawBox = await computeExactRenderedBox(alignPivot, () => disposed);
+      if (disposed) return;
       const rawSize = new THREE.Vector3();
       rawBox.getSize(rawSize);
       const normScale = rawSize.y > 0.0001 ? spec.targetHeight / rawSize.y : 1.0;
 
       alignPivot.scale.setScalar(normScale);
 
-      const finalBox = computeExactRenderedBox(alignPivot);
+      const finalBox = rawBox.clone();
+      finalBox.min.multiplyScalar(normScale);
+      finalBox.max.multiplyScalar(normScale);
       const center = new THREE.Vector3();
       finalBox.getCenter(center);
 
@@ -1258,17 +1040,39 @@ export function createAnimeCharacterRig(
         }
       }
       modelRoot.add(alignPivot);
+      modelRoot.userData.loadedFile = spec.url.split("/").pop();
 
-      attachStageAccessories({
+      await buildStageAccessories({
         characterId,
         level: clampedLevel,
+        evolutionBranch: options?.evolutionBranch,
         silhouette,
+        modelHeight: finalBox.max.y - finalBox.min.y,
+        root,
         modelRoot,
-        weaponPivot,
+        accessoryGroup,
         bones,
-        animatedParts,
-        disposables: accessoryDisposables,
+        anchors: accessoryAnchors,
+        animated: accessoryAnimated,
+        cloneSource,
+        acquireGlb: async (url) => {
+          const handle = acquireCachedCharacterGlb(url);
+          cacheReleases.push(handle.release);
+          const loaded = await handle.promise;
+          return loaded.scene;
+        },
+        computeBox: (obj) => computeExactRenderedBox(obj, () => disposed),
+        disposed: () => disposed,
       });
+      if (!disposed) {
+        syncAccessoryAnchors({
+          root,
+          modelRoot,
+          anchors: accessoryAnchors,
+          animated: accessoryAnimated,
+          elapsedTime: 0,
+        });
+      }
     })
     .catch((err) => {
       console.error(`[CloudGarden] Failed to load character model ${spec.url}:`, err);
@@ -1285,6 +1089,9 @@ export function createAnimeCharacterRig(
         idleAction.crossFadeTo(attackAction, 0.14, true);
       }
       activeClipKind = "attack";
+    } else if (target === "idle" && !idleAction) {
+      attackAction?.stop();
+      activeClipKind = "idle";
     } else if (target === "idle" && idleAction) {
       idleAction.reset();
       idleAction.play();
@@ -1308,11 +1115,17 @@ export function createAnimeCharacterRig(
     weaponPivot.rotation.set(0, 0, 0);
 
     if (poseMode === "idle") {
-      modelRoot.position.y = hoverBase + Math.sin(elapsedTime * 2.1) * 0.035;
-      modelRoot.rotation.z = Math.sin(elapsedTime * 1.1) * 0.018;
+      if (hoverBase > 0) {
+        modelRoot.position.y += Math.sin(elapsedTime * 2.1) * 0.035;
+        modelRoot.rotation.z = Math.sin(elapsedTime * 1.1) * 0.018;
+      }
       if (hadProceduralBonePose) {
         resetBonesToRest(bones);
         hadProceduralBonePose = false;
+      }
+      if (!idleAction) {
+        breathe?.(elapsedTime);
+        applyBoneOffset(bones, bones.spine, 0.019 * Math.sin(elapsedTime * 2.1), 0.036 * Math.sin(elapsedTime * 0.84), 0);
       }
       return;
     }
@@ -1365,6 +1178,34 @@ export function createAnimeCharacterRig(
         // Rear back & flare wings before Blast Burn
         modelRoot.position.set(0, hoverBase + 0.45 * ease, -0.1 * ease);
         modelRoot.rotation.set(-0.34 * ease, 0, 0);
+      } else if (characterId === "mewtwo" || characterId === "gardevoir") {
+        // Levitate & spread psychic palms
+        modelRoot.position.set(0, hoverBase + 0.48 * ease, -0.08 * ease);
+        modelRoot.rotation.set(-0.1 * ease, 0, 0);
+        applyBoneOffset(bones, bones.rightArm, -0.65, 0.25, 0.75, ease, useBoneFallback);
+        applyBoneOffset(bones, bones.leftArm, -0.65, -0.25, -0.75, ease, useBoneFallback);
+      } else if (characterId === "greninja") {
+        // Shinobi crouch & draw Water Shuriken arm back
+        modelRoot.position.set(0, hoverBase - 0.14 * ease, -0.18 * ease);
+        modelRoot.rotation.set(0.24 * ease, -0.78 * ease, 0);
+        applyBoneOffset(bones, bones.rightArm, -1.65, 0, 0.45, ease);
+      } else if (characterId === "blaziken") {
+        // High flaming kick leap windup
+        modelRoot.position.set(0, hoverBase + Math.sin(k * Math.PI * 0.5) * 1.15, -0.12 * ease);
+        modelRoot.rotation.set(-0.28 * ease, -0.45 * ease, 0);
+      } else if (characterId === "metagross") {
+        // Hover & tilt X-core forward to charge Meteor Mash
+        modelRoot.position.set(0, hoverBase + 0.4 * ease, -0.16 * ease);
+        modelRoot.rotation.set(-0.2 * ease, k * Math.PI * 0.75, 0);
+      } else if (characterId === "venusaur" || characterId === "blastoise" || characterId === "swampert") {
+        // Brace & crouch before Solar Beam / Hydro Cannon / Earth Slam
+        modelRoot.position.set(0, hoverBase - 0.08 * ease, -0.14 * ease);
+        modelRoot.rotation.set(-0.14 * ease, 0, 0);
+        applyBoneOffset(bones, bones.head, -0.18, 0, 0, ease);
+      } else if (characterId === "eevee" || characterId === "ninetales") {
+        // Agile crouch + ears/tail poised
+        modelRoot.position.set(0, hoverBase + 0.16 * ease, -0.12 * ease);
+        modelRoot.rotation.set(-0.15 * ease, 0, 0);
       } else {
         // Doraemon bounce & aim Air Cannon
         modelRoot.position.set(0, hoverBase + Math.abs(Math.sin(k * Math.PI * 2)) * 0.22, 0);
@@ -1434,6 +1275,28 @@ export function createAnimeCharacterRig(
         // Breath sweep
         modelRoot.position.set(0, hoverBase + 0.35, 0.22 * ease);
         modelRoot.rotation.set(0.16, Math.sin(k * Math.PI * 3) * 0.36, 0);
+      } else if (characterId === "mewtwo" || characterId === "gardevoir") {
+        modelRoot.position.set(0, hoverBase + 0.48, 0.24 * ease);
+        modelRoot.rotation.set(0.08 * ease, 0, 0);
+        applyBoneOffset(bones, bones.rightArm, -1.25, -0.25, 0.1, 1, useBoneFallback);
+        applyBoneOffset(bones, bones.leftArm, -1.25, 0.25, -0.1, 1, useBoneFallback);
+      } else if (characterId === "greninja") {
+        modelRoot.position.set(0, hoverBase + Math.sin(k * Math.PI) * 0.35, 0.5 * ease);
+        modelRoot.rotation.set(0.14 * ease, THREE.MathUtils.lerp(-0.78, 0.72, ease), 0);
+        applyBoneOffset(bones, bones.rightArm, THREE.MathUtils.lerp(-1.65, 0.85, ease), 0, 0.2, 1);
+      } else if (characterId === "blaziken") {
+        modelRoot.position.set(0, hoverBase + THREE.MathUtils.lerp(1.15, 0.12, ease), 0.62 * ease);
+        modelRoot.rotation.set(0.32 * ease, k * Math.PI * 2, 0.18 * Math.sin(k * Math.PI));
+      } else if (characterId === "metagross") {
+        modelRoot.position.set(0, hoverBase + THREE.MathUtils.lerp(0.4, 0.04, ease), 0.58 * ease);
+        modelRoot.rotation.set(0.18 * ease, THREE.MathUtils.lerp(Math.PI * 0.75, Math.PI * 2, ease), 0);
+      } else if (characterId === "venusaur" || characterId === "blastoise" || characterId === "swampert") {
+        const recoil = Math.sin(k * Math.PI * 2) * 0.12;
+        modelRoot.position.set(0, hoverBase + Math.max(0, Math.sin(k * Math.PI) * 0.2), 0.22 * ease - Math.abs(recoil));
+        modelRoot.rotation.set(0.1 * ease, 0, 0);
+      } else if (characterId === "eevee" || characterId === "ninetales") {
+        modelRoot.position.set(0, hoverBase + Math.sin(k * Math.PI) * 0.32, 0.34 * ease);
+        modelRoot.rotation.set(0.12 * ease, Math.sin(k * Math.PI * 2) * 0.18, 0);
       } else {
         // Doraemon 3-pulse Air Cannon kickback
         const kick = Math.abs(Math.sin(k * Math.PI * 3));
@@ -1478,6 +1341,7 @@ export function createAnimeCharacterRig(
   return {
     root,
     modelRoot,
+    accessoryGroup,
     auraGroup,
     ready,
     getLocalAttackOrigin() {
@@ -1505,6 +1369,8 @@ export function createAnimeCharacterRig(
       }
     },
     update(elapsedTime, dt) {
+      // Keep the pose fixed across all slices of the vertex scan.
+      if (!modelRoot.userData.loadedFile) return;
       if (mixer && dt > 0) {
         const timeScale =
           poseMode === "windup" || poseMode === "charge"
@@ -1522,43 +1388,23 @@ export function createAnimeCharacterRig(
       }
 
       const hoverBase =
-        clampedLevel === 5 && (characterId === "goku" || characterId === "gojo" || characterId === "doraemon")
-          ? 0.1
+        (clampedLevel === 5 && (characterId === "goku" || characterId === "gojo" || characterId === "doraemon")) ||
+        characterId === "mewtwo" ||
+        (characterId === "gardevoir" && clampedLevel >= 4) ||
+        (characterId === "metagross" && (clampedLevel <= 2 || clampedLevel === 5)) ||
+        (characterId === "pikachu" && clampedLevel === 4)
+          ? 0.12
           : 0;
 
       applySignaturePose(elapsedTime, hoverBase);
-
-      for (const part of animatedParts) {
-        if (part.kind === "spinY") {
-          part.obj.rotation.y = elapsedTime * part.speed;
-        } else if (part.kind === "spinZ") {
-          part.obj.rotation.z = elapsedTime * part.speed;
-        } else if (part.kind === "bob") {
-          part.obj.position.y += Math.sin(elapsedTime * part.speed) * 0.002;
-        } else if (part.kind === "flap") {
-          part.obj.rotation.y = Math.sin(elapsedTime * part.speed) * 0.28;
-        }
-      }
-
-      for (let i = 0; i < auraRings.length; i++) {
-        auraRings[i].rotation.z = elapsedTime * (1.2 + i * 0.55);
-        const s = 1 + Math.sin(elapsedTime * 3.2 + i) * 0.07;
-        auraRings[i].scale.set(s, s, 1);
-      }
-
-      for (let i = 0; i < flameMeshes.length; i++) {
-        const pulse = 1 + Math.sin(elapsedTime * 12 + i) * 0.16;
-        flameMeshes[i].scale.set(1, pulse, 1);
-      }
-
-      for (const orb of orbitOrbs) {
-        const a = elapsedTime * orb.speed + orb.offset;
-        orb.mesh.position.set(
-          Math.cos(a) * orb.radius,
-          orb.y + Math.sin(elapsedTime * 2.8 + orb.offset) * 0.11,
-          Math.sin(a) * orb.radius
-        );
-      }
+      plant?.(poseMode==="idle" && !idleAction ? elapsedTime : 0);
+      syncAccessoryAnchors({
+        root,
+        modelRoot,
+        anchors: accessoryAnchors,
+        animated: accessoryAnimated,
+        elapsedTime,
+      });
     },
     dispose() {
       disposed = true;
@@ -1566,19 +1412,56 @@ export function createAnimeCharacterRig(
       mixer = null;
       idleAction = null;
       attackAction = null;
-      for (const acc of accessoryDisposables) {
-        acc.parent?.remove(acc);
-      }
-      root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else if (obj.material) {
-            obj.material.dispose();
+      // Only dispose rig-owned resources (cloned skeletons, fitSkin geometries,
+      // per-instance cloned materials, silhouette material, and procedural accessories).
+      // Shared GLB geometries and textures stay safely owned by GLB_CACHE until evicted.
+      const disposeClonedMaterials = (obj: THREE.Object3D) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m?.userData?.cloudGardenClonedMat) {
+            m.dispose();
+          }
+        }
+      };
+      modelRoot.traverse((obj) => {
+        if (obj instanceof THREE.SkinnedMesh) {
+          obj.skeleton?.dispose();
+          if (obj.userData.cloudGardenFitGeometry) {
+            obj.geometry.dispose();
+          }
+        }
+        disposeClonedMaterials(obj);
+      });
+      accessoryGroup.traverse((obj) => {
+        if (obj instanceof THREE.SkinnedMesh) {
+          obj.skeleton?.dispose();
+        }
+        if (obj instanceof THREE.Mesh && obj.userData.cloudGardenSourceMesh) {
+          disposeClonedMaterials(obj);
+        }
+        if (obj instanceof THREE.Mesh && !obj.userData.cloudGardenSourceMesh) {
+          obj.geometry?.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m) continue;
+            const rec = m as unknown as Record<string, unknown>;
+            for (const slot of TEXTURE_SLOTS) {
+              const tex = rec[slot];
+              if (tex instanceof THREE.Texture && !tex.isRenderTargetTexture) {
+                tex.dispose();
+              }
+            }
+            m.dispose();
           }
         }
       });
+      silMat?.dispose();
+      silMat = null;
+      for (const acc of accessoryDisposables) acc.removeFromParent();
+      accessoryDisposables.length = 0;
+      for (const release of cacheReleases) release();
+      cacheReleases.length = 0;
     },
   };
 }
